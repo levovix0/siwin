@@ -1906,7 +1906,8 @@ proc setupWindow*(window: WindowWayland, fullscreen, frameless, transparent: boo
         window.toplevelSetAppId(class)
 
       window.xdgToplevel.onClose:
-        window.close()
+        if window.closeRequestAccepted():
+          window.close()
 
       window.xdgToplevel.onConfigure:
         window.resize(ivec2(width, height))
@@ -2333,8 +2334,14 @@ method serviceWindow*(window: WindowWayland) =
 
   template closeIfNeeded =
     if window.closeRequested:
-      window.close()
-      return
+      # The close request was deferred from libdecor's callback; review it now,
+      # outside the compositor's frame commit. Clear it before consulting the
+      # handler: a handler that pumps the window loop re-enters serviceWindow()
+      # and must not redispatch the same request.
+      window.closeRequested = false
+      if window.closeRequestAccepted():
+        window.close()
+        return
     if window.m_closed:
       window.pushCloseEvent()
       release window
