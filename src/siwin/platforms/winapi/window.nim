@@ -235,6 +235,9 @@ proc windowProc(handle: HWnd, message: Uint, wParam: WParam, lParam: LParam): LR
 const
   wClassName = L"w"
   woClassName* = L"o"
+  wmSiwinClose = WmUser + 1
+    # Internal programmatic close, handled on the window's owning thread.
+    # Distinct from WM_CLOSE, which carries user-initiated close requests.
   dwmwaSystemBackdropType = 38.DWord
   dwmsbtNone = 1'i32
   dwmsbtTransientWindow = 3'i32
@@ -377,7 +380,11 @@ method `title=`*(window: WindowWinapi, title: string) =
   window.handle.SetWindowText(title)
 
 method close*(window: WindowWinapi) =
-  if not window.m_closed: window.handle.SendMessage(WmClose, 0, 0)
+  # Route through the owning thread: SendMessage marshals cross-thread calls,
+  # while DestroyWindow must run on the thread that owns the window. The
+  # internal message bypasses the close-request handler, which reviews
+  # user-initiated closes only.
+  if not window.m_closed: discard window.handle.SendMessage(wmSiwinClose, 0, 0)
 
 
 method `pos=`*(window: WindowWinapi, v: IVec2) =
@@ -797,6 +804,19 @@ proc poolEvent(window: WindowWinapi, message: Uint, wParam: WParam, lParam: LPar
     if hasPaintDamage:
       window.redrawRequested = true
 
+
+  of WmClose:
+    # The close button and Alt+F4 arrive here. DefWindowProc would destroy the
+    # window; a vetoed request keeps it open instead.
+    if window.m_closed or window.closeRequestAccepted():
+      discard window.handle.DestroyWindow()
+
+  of wmSiwinClose:
+    # A programmatic close requested by close(): destroy without consulting
+    # the close-request handler. SendMessage delivered this to the owning
+    # thread, where DestroyWindow is allowed to run.
+    if not window.m_closed:
+      discard window.handle.DestroyWindow()
 
   of WmDestroy:
     window.m_closed = true
