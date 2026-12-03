@@ -1,4 +1,4 @@
-version       = "1.1.3"
+version       = "1.1.4"
 author        = "levovix0"
 description   = "Cross-platform window creation and event handling library"
 license       = "MIT"

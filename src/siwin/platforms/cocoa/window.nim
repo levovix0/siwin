@@ -97,9 +97,16 @@ type
     softwareView: NSImageView
     softwareImage: NSImage
     softwareRep: NSBitmapImageRep
+    softwarePresentEnabled*: bool
+      ## Present the pixel buffer after each render. Disable it when another
+      ## presenter, such as a CAMetalLayer, owns the window's visible content.
 
   WindowCocoaOpengl* = ref object of WindowCocoa
     openglView: NSOpenGLView
+    openglPresentEnabled*: bool
+      ## Make the GL context current and flush it around each render. Disable it
+      ## when another presenter, such as a CAMetalLayer, owns the window's
+      ## visible content, so the platform thread skips unused GL flushes.
 
   WindowCocoaMetal* = ref object of WindowCocoa
     metalView: NSView
@@ -975,6 +982,7 @@ proc initWindowCocoaSoftwareRendering*(
     arrayWithObjects[NSString](NSPasteboardTypeString, @"text/uri-list", @"public.file-url")
   )
   window.handle.setRestorable(false)
+  window.softwarePresentEnabled = true
   window.resizeSoftwarePixelBuffer(window.m_size)
 
 
@@ -1008,6 +1016,7 @@ proc initWindowCocoaOpengl*(
     pixelFormat
   )
   window.openglView.setWantsBestResolutionOpenGLSurface(true)
+  window.openglPresentEnabled = true
 
   window.openglView.openGLContext.makeCurrentContext()
 
@@ -1497,6 +1506,12 @@ method makeCurrent*(window: WindowCocoaOpengl) =
 
 proc swapBuffers*(window: WindowCocoaOpengl) =
   window.openglView.openGLContext.flushBuffer()
+
+proc setOpenglPresentEnabled*(window: WindowCocoaOpengl, enabled: bool) =
+  window.openglPresentEnabled = enabled
+
+proc setSoftwarePresentEnabled*(window: WindowCocoaSoftwareRendering, enabled: bool) =
+  window.softwarePresentEnabled = enabled
 
 method `vsync=`*(window: WindowCocoaOpengl, v: bool, silent = false) =
   var swapInterval: int32 = if v: 1 else: 0
@@ -2267,17 +2282,21 @@ method serviceWindow*(window: WindowCocoa) =
   
   if window.redrawRequested:
     window.redrawRequested = false
-    if window of WindowCocoaSoftwareRendering:
+    let presentSoftware =
+      window of WindowCocoaSoftwareRendering and
+      window.WindowCocoaSoftwareRendering.softwarePresentEnabled
+    if presentSoftware:
       window.WindowCocoaSoftwareRendering.resizeSoftwarePixelBuffer(window.m_size)
     window.eventsHandler.pushEvent onRender, RenderEvent(window: window)
     
-    if window of WindowCocoaSoftwareRendering:
+    if presentSoftware:
       window.WindowCocoaSoftwareRendering.presentSoftwarePixelBuffer()
-    elif window of WindowCocoaOpengl:
+    elif window of WindowCocoaOpengl and window.WindowCocoaOpengl.openglPresentEnabled:
       window.WindowCocoaOpengl.swapBuffers()
 
 method serviceWindow*(window: WindowCocoaOpengl) =
-  window.makeCurrent()
+  if window.openglPresentEnabled:
+    window.makeCurrent()
   procCall window.WindowCocoa.serviceWindow()
 
 method step*(window: WindowCocoa) =
