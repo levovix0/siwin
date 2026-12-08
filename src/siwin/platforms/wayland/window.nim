@@ -113,6 +113,8 @@ type
     fractionalScaleFactor: float32
     popupRepositionToken: uint32
     releasing: bool
+      ## Teardown has started; configure events no longer resize the window.
+    waylandReleased: bool
     closeEventSent: bool
     viewport: Wp_viewport
     fractionalScaleObj: Wp_fractional_scale_v1
@@ -374,8 +376,9 @@ method release(window: WindowWayland) {.base, raises: [].} =
       f x
       x = typeof(x).default
 
-  if window == nil or window.releasing:
+  if window == nil or window.waylandReleased:
     return
+  window.waylandReleased = true
   window.releasing = true
 
   if window.globals != nil and window.globals.repeatWakeWindow == window:
@@ -424,7 +427,12 @@ proc removeQueuedAssociatedWindows(globals: SiwinGlobalsWayland) =
 
 method release(window: WindowWaylandSoftwareRendering) =
   ## destroy wayland part of window
-  
+  if window == nil or window.waylandReleased:
+    return
+  # Destroying a buffer pool round-trips to the compositor, which can dispatch
+  # a pending configure; it must not resize into the buffers being released.
+  window.releasing = true
+
   try:
     if window.buffer != nil:
       release window.buffer
@@ -601,6 +609,8 @@ proc basicInitWindow*(window: WindowWayland; size: IVec2; screen: ScreenWayland)
 
 
 method doResize*(window: WindowWayland, size: IVec2) {.base.} =
+  if window.releasing:
+    return
   window.m_size = size
 
   if window.viewport != typeof(window.viewport).default:
@@ -614,6 +624,8 @@ method doResize*(window: WindowWayland, size: IVec2) {.base.} =
 
 
 method doResize*(window: WindowWaylandSoftwareRendering, size: IVec2) =
+  if window.releasing:
+    return
   procCall window.WindowWayland.doResize(size)
   let scaledSize = window.bufferSize(size)
 
@@ -872,6 +884,8 @@ proc createPopupPositioner(window: WindowWayland): Xdg_positioner =
 
 
 proc resize(window: WindowWayland, size: IVec2) =
+  if window.releasing:
+    return
   if size.x <= 0 or size.y <= 0:
     ## todo: means we should decide the size by ourselves
     return
@@ -2334,6 +2348,10 @@ proc configureSurface*(window: WindowWayland) =
       raise newException(RoundtripFailed, "wl_display_roundtrip() returned " & $eventCount)
     if window.initialConfigureReceived:
       break
+    if window.m_closed:
+      # The compositor dismissed the popup (popup_done) before configuring it,
+      # for example after rejecting its grab; it will never be configured.
+      break
 
 
 method firstStep*(window: WindowWayland, makeVisible = true) =
@@ -2542,6 +2560,10 @@ proc newPopupWindowWayland*(
 ): WindowWaylandSoftwareRendering =
   if parent == nil:
     raise ValueError.newException("Popup windows require a parent window")
+  # Validate before setupWindow creates and registers a surface, so a refused
+  # popup leaves nothing behind.
+  if parent.popupParentXdgSurface() == nil:
+    raise ValueError.newException("Wayland popup parent must expose an xdg_surface")
   let logicalPopupSize = parent.toLogicalSize(placement.popupSize())
   new result
   result.globals = globals
