@@ -824,15 +824,37 @@ proc toXdgConstraintAdjustment(
         `Xdg_positioner / Constraint_adjustment`.resize_y.uint32
     )
 
+proc popupParentXdgSurface(parent: WindowWayland): Xdg_surface =
+  ## The xdg_surface that popups attach to. libdecor creates and owns it for
+  ## windows with client-side decorations.
+  if parent.xdgSurface != nil or not parent.useLibdecor or
+      parent.libdecorFrame == nil or libdecor_frame_get_xdg_surface == nil:
+    return parent.xdgSurface
+  let rawSurface = libdecor_frame_get_xdg_surface(parent.libdecorFrame)
+  if rawSurface != nil:
+    # Borrowed from libdecor; siwin must not store or destroy it.
+    result = Xdg_surface(proxy: Wl_proxy(raw: cast[ptr Wl_object](rawSurface)))
+
+proc popupFrameOffset(parent: WindowWayland): IVec2 =
+  ## Offset of the parent's content within its xdg window geometry, which
+  ## includes libdecor's client-side decorations.
+  if not parent.useLibdecor or parent.libdecorFrame == nil or
+      libdecor_frame_translate_coordinate == nil:
+    return
+  var frameX, frameY: cint
+  libdecor_frame_translate_coordinate(parent.libdecorFrame, 0, 0, frameX.addr, frameY.addr)
+  ivec2(frameX.int32, frameY.int32)
+
 proc createPopupPositioner(window: WindowWayland): Xdg_positioner =
   let placement = window.m_popupPlacement
   let parent = window.parentWindow().WindowWayland
   let popupSize = parent.toLogicalSize(placement.popupSize())
+  let frameOffset = parent.popupFrameOffset()
   result = window.globals.xdgWmBase.create_positioner()
   result.set_size(popupSize.x, popupSize.y)
   result.set_anchor_rect(
-    parent.toLogicalCoord(placement.anchorRectPos.x),
-    parent.toLogicalCoord(placement.anchorRectPos.y),
+    parent.toLogicalCoord(placement.anchorRectPos.x) + frameOffset.x,
+    parent.toLogicalCoord(placement.anchorRectPos.y) + frameOffset.y,
     max(1'i32, parent.toLogicalSize(placement.anchorRectSize.x)),
     max(1'i32, parent.toLogicalSize(placement.anchorRectSize.y)),
   )
@@ -1933,12 +1955,13 @@ proc setupWindow*(window: WindowWayland, fullscreen, frameless, transparent: boo
     let parent = window.parentWindow().WindowWayland
     if parent == nil:
       raise ValueError.newException("Wayland popup windows require a parent window")
-    if parent.xdgSurface == nil:
+    let parentXdgSurface = parent.popupParentXdgSurface()
+    if parentXdgSurface == nil:
       raise ValueError.newException("Wayland popup parent must expose an xdg_surface")
 
     window.xdgSurface = window.globals.xdgWmBase.get_xdg_surface(window.surface)
     let positioner = window.createPopupPositioner()
-    window.xdgPopup = window.xdgSurface.get_popup(parent.xdgSurface, positioner)
+    window.xdgPopup = window.xdgSurface.get_popup(parentXdgSurface, positioner)
     destroy positioner
 
     window.xdgSurface.onConfigure:
@@ -1957,7 +1980,8 @@ proc setupWindow*(window: WindowWayland, fullscreen, frameless, transparent: boo
       window.m_closed = true
 
     window.xdgPopup.onConfigure:
-      window.m_pos = parent.pos + window.reportedPos(ivec2(x, y))
+      # Configured positions are relative to the parent's window geometry.
+      window.m_pos = parent.pos + window.reportedPos(ivec2(x, y) - parent.popupFrameOffset())
       window.resize(ivec2(width, height))
 
   of LayerSurface:
