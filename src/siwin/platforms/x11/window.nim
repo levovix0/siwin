@@ -1709,7 +1709,7 @@ method serviceWindow*(window: WindowX11) =
     window.m_renderingResize =
       window.m_rendersResizeSynchronously and syncRequested and counter.int != 0
     try:
-      window.eventsHandler.onRender.pushEvent RenderEvent(window: window)
+      window.dispatchWindowRender()
       if not window.closed:
         window.beginSwapBuffers()
         window.endSwapBuffers()

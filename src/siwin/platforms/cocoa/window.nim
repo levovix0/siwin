@@ -2283,8 +2283,10 @@ proc renderFrame(window: WindowCocoa) =
     window.WindowCocoaSoftwareRendering.softwarePresentEnabled
   if presentSoftware:
     window.WindowCocoaSoftwareRendering.resizeSoftwarePixelBuffer(window.m_size)
-  window.eventsHandler.pushEvent onRender, RenderEvent(window: window)
+  window.dispatchWindowRender()
 
+  if window.closed:
+    return
   if presentSoftware:
     window.WindowCocoaSoftwareRendering.presentSoftwarePixelBuffer()
   elif window of WindowCocoaOpengl and window.WindowCocoaOpengl.openglPresentEnabled:

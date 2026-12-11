@@ -1,7 +1,9 @@
 import std/[atomics, times, monotimes, options, sequtils, tables]
 import pkg/[vmath]
 import ../../[siwindefs, colorutils]
-import ./[clipboards]
+import ./[clipboards, resizecompletion]
+
+export ResizeCompletion, ResizePresentation, resizecompletion.isNil, resizecompletion.complete
 
 
 when siwin_use_pure_enums:
@@ -383,6 +385,8 @@ type
     m_preservesContentDuringLiveResize: bool
     m_rendersResizeSynchronously: bool
     m_renderingResize: bool
+    acceptsResizeCompletion: bool
+    resizeCompletion: ResizeCompletion
     m_minSize: IVec2
     m_maxSize: IVec2
 
@@ -495,6 +499,37 @@ proc renderingResize*(window: Window): bool =
   ## True while `onRender` draws the frame for a native resize in progress.
   ## A renderer can present that frame together with the window's new size.
   window.m_renderingResize
+
+proc deferResizeCompletion*(event: RenderEvent): ResizeCompletion =
+  ## Call on the window thread from a synchronized resize's `onRender` and
+  ## pass the handle to the renderer. When the callback returns, Siwin waits
+  ## up to one second for `complete` without dispatching more window events.
+  ## Each frame accepts one request. Other requests return an empty handle.
+  let window = event.window
+  if window != nil and window.acceptsResizeCompletion and window.opened and
+      window.resizeCompletion.isNil:
+    window.resizeCompletion = newResizeCompletion()
+    result = window.resizeCompletion
+
+proc dispatchWindowRender*(window: Window) =
+  ## Backend hook that delivers `onRender` and completes any deferred resize.
+  let onRender = window.eventsHandler.onRender
+  if onRender == nil:
+    return
+  if not window.m_renderingResize:
+    onRender(RenderEvent(window: window))
+    return
+
+  window.acceptsResizeCompletion = true
+  var callbackReturned = false
+  try:
+    onRender(RenderEvent(window: window))
+    callbackReturned = true
+  finally:
+    window.acceptsResizeCompletion = false
+    let completion = move window.resizeCompletion
+    completion.finishResizeCompletion(callbackReturned and window.opened)
+
 proc minSize*(window: Window): IVec2 = window.m_minSize
 proc maxSize*(window: Window): IVec2 = window.m_maxSize
 

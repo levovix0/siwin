@@ -2475,7 +2475,7 @@ method serviceWindow*(window: WindowWayland) =
       window.m_renderingResize = window.resizeRenderPending
       window.resizeRenderPending = false
       try:
-        if window.opened: window.eventsHandler.onRender.pushEvent RenderEvent(window: window)
+        if window.opened: window.dispatchWindowRender()
         closeIfNeeded()
         # A resize during onRender leaves the new buffer for the next render.
         if not window.resizeRenderPending:
