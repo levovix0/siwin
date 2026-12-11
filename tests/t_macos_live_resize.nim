@@ -34,3 +34,35 @@ when defined(macosx):
     testWindow.preservesContentDuringLiveResize = false
     doAssert not testWindow.preservesContentDuringLiveResize
     doAssert not view.nativePreservesContentDuringLiveResize()
+
+  block macosSynchronousResizeRender:
+    let testWindow = newOpenglWindowCocoa(
+      size = ivec2(320, 240),
+      title = "siwin synchronous resize render test",
+      vsync = false,
+    )
+    defer:
+      if testWindow.opened:
+        testWindow.close()
+
+    var renders, resizeRenders: int
+    testWindow.eventsHandler.onRender = proc(e: RenderEvent) =
+      inc renders
+      if e.window.renderingResize:
+        inc resizeRenders
+
+    doAssert not testWindow.rendersResizeSynchronously
+    testWindow.rendersResizeSynchronously = true
+    doAssert testWindow.rendersResizeSynchronously
+
+    testWindow.size = ivec2(360, 270)
+    doAssert resizeRenders == 1, "the resize renders before `size=` returns"
+    doAssert not testWindow.renderingResize
+    testWindow.serviceWindow()
+    doAssert renders == 1, "the resize leaves no redraw queued"
+
+    testWindow.rendersResizeSynchronously = false
+    testWindow.size = ivec2(320, 240)
+    doAssert renders == 1, "without the option, resizes render on the next pass"
+    testWindow.serviceWindow()
+    doAssert renders == 2 and resizeRenders == 1

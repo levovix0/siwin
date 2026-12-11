@@ -381,6 +381,8 @@ type
     m_visible: bool
     m_resizable: bool
     m_preservesContentDuringLiveResize: bool
+    m_rendersResizeSynchronously: bool
+    m_renderingResize: bool
     m_minSize: IVec2
     m_maxSize: IVec2
 
@@ -484,6 +486,15 @@ proc visible*(window: Window): bool = window.m_visible
 proc resizable*(window: Window): bool = window.m_resizable
 proc preservesContentDuringLiveResize*(window: Window): bool =
   window.m_preservesContentDuringLiveResize
+proc rendersResizeSynchronously*(window: Window): bool =
+  ## Whether native resizes render before the new size reaches the screen.
+  ## Stays false where the platform does not support it; see
+  ## `rendersResizeSynchronously=`.
+  window.m_rendersResizeSynchronously
+proc renderingResize*(window: Window): bool =
+  ## True while `onRender` draws the frame for a native resize in progress.
+  ## A renderer can present that frame together with the window's new size.
+  window.m_renderingResize
 proc minSize*(window: Window): IVec2 = window.m_minSize
 proc maxSize*(window: Window): IVec2 = window.m_maxSize
 
@@ -610,6 +621,15 @@ method `resizable=`*(window: Window, v: bool) {.base.} = discard
 
 method `preservesContentDuringLiveResize=`*(window: Window, v: bool) {.base.} =
   window.m_preservesContentDuringLiveResize = v
+
+method `rendersResizeSynchronously=`*(window: Window, v: bool) {.base.} =
+  ## When enabled, a native resize delivers `onRender` right after `onResize`,
+  ## within the platform's resize step, instead of on the next service pass.
+  ## `renderingResize` is true during that render, and no further redraw is
+  ## scheduled for the resize. The platform then shows the new size together
+  ## with its frame, instead of around the previous one. Supported on macOS;
+  ## elsewhere this does nothing and resizes render as before.
+  discard
 
 method `minSize=`*(window: Window, v: IVec2) {.base.} = discard
   ## set minimum size
