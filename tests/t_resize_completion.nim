@@ -1,4 +1,4 @@
-import std/[assertions, atomics, importutils, isolation, monotimes, times]
+import std/[assertions, atomics, importutils, isolation, monotimes, os, times]
 import siwin/platforms/any/window
 
 privateAccess Window
@@ -13,6 +13,7 @@ proc recordPresentation() =
 
 when compileOption("threads"):
   proc finishOnRenderer(completion: ResizeCompletion) {.thread.} =
+    sleep(15)
     doAssert completion.complete(isolate(ResizePresentation(recordPresentation)))
     doAssert not completion.complete()
 
