@@ -66,7 +66,9 @@ type
     xInMethod: XIM
     xCursor: x.Cursor
     xSyncCounter: XSyncCounter
+    xExtendedSyncCounter: XSyncCounter
     syncState: SyncState
+    extendedSyncRequest: bool
     lastSync: XSyncValue
 
     lastClickTime: MonoTime
@@ -432,9 +434,11 @@ proc `=destroy`(window: WindowX11Obj) {.siwin_destructor.} =
   destroy window.xIconMask:  discard window.globals.display.XFreePixmap window.xIconMask
   destroy window.handle:     discard window.globals.display.XDestroyWindow window.handle
   
-  if window.xSyncCounter.int != 0:
-    if XSyncDestroyCounter != nil:
+  if XSyncDestroyCounter != nil:
+    if window.xSyncCounter.int != 0:
       discard window.globals.display.XSyncDestroyCounter(window.xSyncCounter)
+    if window.xExtendedSyncCounter.int != 0:
+      discard window.globals.display.XSyncDestroyCounter(window.xExtendedSyncCounter)
 
 proc `=trace`(x: var WindowX11SoftwareRenderingObj, env: pointer) =
   #? for some reason, without this, nim produces invalid C code for =trace implementation
@@ -467,6 +471,25 @@ proc basicInitWindow*(window: WindowX11; size: IVec2; screen: ScreenX11) =
   window.m_size = size
 
   window.m_focused = true
+
+proc publishSyncCounters(window: WindowX11) =
+  var counters = [window.xSyncCounter, window.xExtendedSyncCounter]
+  discard window.globals.display.XChangeProperty(
+    window.handle, window.globals.atoms.netWmSyncRequestCounter, XaCardinal, 32,
+    PropModeReplace, cast[PCUchar](counters[0].addr),
+    (if window.xExtendedSyncCounter.int != 0: 2 else: 1)
+  )
+
+method `rendersResizeSynchronously=`*(window: WindowX11, v: bool) =
+  window.m_rendersResizeSynchronously = v
+  # The second counter lets a compositor keep displaying the old pixmap until
+  # the frame for the configured size has been presented. Keep servicing it
+  # once advertised, including if the caller switches rendering modes later.
+  if v and not window.closed and window.xSyncCounter.int != 0 and
+      window.xExtendedSyncCounter.int == 0:
+    window.xExtendedSyncCounter =
+      window.globals.display.XSyncCreateCounter(XSyncValue())
+    window.publishSyncCounters()
 
 proc setupWindow*(window: WindowX11, fullscreen, frameless: bool, class: string) =
   window.globals.windows[window.handle.uint] = window
@@ -505,14 +528,7 @@ proc setupWindow*(window: WindowX11, fullscreen, frameless: bool, class: string)
       var vMaj, vMin: cint
       discard window.globals.display.XSyncInitialize(vMaj.addr, vMin.addr)
       window.xSyncCounter = window.globals.display.XSyncCreateCounter(XSyncValue())
-      discard window.globals.display.XChangeProperty(
-        window.handle,
-        window.globals.atoms.netWmSyncRequestCounter,
-        XaCardinal,
-        32,
-        0,
-        cast[PCUchar](window.xSyncCounter.addr), 1
-      )
+      window.publishSyncCounters()
   
   # set window VM class (can be used by window managers)
   block vmHint:
@@ -1366,6 +1382,8 @@ proc dispatchWindowEvent(
           lo: cast[uint32](ev.xclient.data.l[2]),
           hi: cast[int32](ev.xclient.data.l[3])
         )
+        window.extendedSyncRequest =
+          ev.xclient.data.l[4] != 0 and window.xExtendedSyncCounter.int != 0
         window.syncState = SyncState.syncRecieved
         window.redrawRequested = false  # hold on, wait for ConfigureNotify
 
@@ -1672,20 +1690,38 @@ method serviceWindow*(window: WindowX11) =
   window.eventsHandler.onTick.pushEvent TickEvent(window: window, deltaTime: nows - window.lastTickTime)
   window.lastTickTime = nows
 
-  if window.redrawRequested:
+  if window.redrawRequested and not window.m_renderingResize:
+    let
+      syncRequested = window.syncState == SyncState.syncAndConfigureRecieved
+      extended = syncRequested and window.extendedSyncRequest
+      counter = (if extended: window.xExtendedSyncCounter else: window.xSyncCounter)
+      requestValue = window.lastSync
+    var syncValue = requestValue
+    if extended:
+      # An odd value holds compositor updates until the following even value.
+      syncValue.lo = syncValue.lo or 1
+      discard window.globals.display.XSyncSetCounter(counter, syncValue)
+      discard XFlush window.globals.display
+      syncValue.lo = syncValue.lo + 1
+      if syncValue.lo == 0:
+        syncValue.hi = syncValue.hi +% 1
     window.redrawRequested = false
-    window.eventsHandler.onRender.pushEvent RenderEvent(window: window)
-
-    window.beginSwapBuffers()
-
-    if window.syncState == SyncState.syncAndConfigureRecieved:
-      if XSyncSetCounter != nil:
-        discard window.globals.display.XSyncSetCounter(window.xSyncCounter, window.lastSync)
-      window.syncState = SyncState.none
-
-    window.endSwapBuffers()
-
-    discard XFlush window.globals.display
+    window.m_renderingResize =
+      window.m_rendersResizeSynchronously and syncRequested and counter.int != 0
+    try:
+      window.eventsHandler.onRender.pushEvent RenderEvent(window: window)
+      if not window.closed:
+        window.beginSwapBuffers()
+        window.endSwapBuffers()
+    finally:
+      window.m_renderingResize = false
+      if not window.closed and syncRequested:
+        if XSyncSetCounter != nil and counter.int != 0:
+          discard window.globals.display.XSyncSetCounter(counter, syncValue)
+        if window.syncState == SyncState.syncAndConfigureRecieved and
+            window.lastSync == requestValue:
+          window.syncState = SyncState.none
+      discard XFlush window.globals.display
 
 
 method step*(window: WindowX11) =

@@ -93,6 +93,9 @@ when eventLoopIntegrationSupported:
     import x11/xlib
     import siwin/platforms/x11/window as x11Window
 
+  when (defined(linux) or defined(bsd)) and not defined(android):
+    import siwin/platforms/wayland/siwinGlobals
+
   proc wakeFromWorker(waker: EventLoopWaker) {.thread.} =
     waker.wake()
 
@@ -408,6 +411,90 @@ when eventLoopIntegrationSupported:
             discard globals.pollEvents()
             window.serviceWindow()
             doAssert renders == before, "an internal WM_PAINT has no surface damage"
+
+  when (defined(linux) or defined(bsd)) and not defined(android):
+    if globals of SiwinGlobalsWayland:
+      block wayland_synchronous_resize_render:
+        var
+          resizes, renders, resizeRenders, configureCallbacks: int
+          checkConfigureOrdering: bool
+          resizedTo, renderedSize: IVec2
+        let window = globals.newSoftwareRenderingWindow(
+          size = ivec2(320, 240), title = "Siwin Wayland resize test"
+        )
+        defer:
+          if window.opened:
+            window.close()
+
+        window.eventsHandler = WindowEventsHandler(
+          onResize: proc(event: ResizeEvent) =
+            inc resizes
+            resizedTo = event.size
+            if checkConfigureOrdering:
+              inc configureCallbacks
+              let before = renders
+              event.window.serviceWindow()
+              doAssert renders == before,
+                "a compositor resize handler cannot render before the configure is acknowledged"
+          ,
+          onRender: proc(event: RenderEvent) =
+            inc renders
+            renderedSize = event.window.size
+            if event.window.renderingResize:
+              inc resizeRenders
+          ,
+        )
+        doAssert not window.rendersResizeSynchronously
+        window.rendersResizeSynchronously = true
+        doAssert window.rendersResizeSynchronously
+        window.firstStep()
+        window.serviceWindow()
+        doAssert renders == 1 and resizeRenders == 0,
+          "the initial configure uses ordinary rendering"
+
+        let beforeLocalResize = resizes
+        window.size = ivec2(360, 270)
+        doAssert resizes == beforeLocalResize + 1 and resizedTo == window.size,
+          "the programmatic resize reports the new geometry immediately"
+        window.size = ivec2(400, 300)
+        doAssert resizes == beforeLocalResize + 2 and resizedTo == window.size
+        doAssert renders == 1, "resize does not render inside the resize callback"
+        window.serviceWindow()
+        doAssert renders == 2 and resizeRenders == 1,
+          "consecutive resize events produce one synchronous render"
+        doAssert renderedSize == resizedTo and renderedSize == window.size,
+          "the synchronous render uses the latest resize geometry"
+        doAssert not window.renderingResize
+        window.serviceWindow()
+        doAssert renders == 2, "the resize leaves no redraw queued"
+
+        window.redraw()
+        window.serviceWindow()
+        doAssert renders == 3 and resizeRenders == 1,
+          "ordinary redraws do not inherit resize state"
+
+        window.size = ivec2(440, 330)
+        window.rendersResizeSynchronously = false
+        window.rendersResizeSynchronously = true
+        window.serviceWindow()
+        doAssert renders == 4 and resizeRenders == 1,
+          "disabling the option clears a pending synchronous resize"
+
+        let beforeFullscreen = window.size
+        checkConfigureOrdering = true
+        window.fullscreen = true
+        let deadline = getMonoTime() + initDuration(seconds = 5)
+        while resizeRenders == 1 and getMonoTime() < deadline:
+          discard globals.pollEvents()
+          window.serviceWindow()
+          if resizeRenders == 1:
+            sleep(1)
+        doAssert resizeRenders == 2,
+          "the compositor configure requested a resize render"
+        doAssert configureCallbacks > 0, "the compositor resize handler was exercised"
+        doAssert renderedSize != beforeFullscreen and renderedSize == resizedTo,
+          "the fullscreen render uses the configured geometry"
+        doAssert not window.renderingResize
 
   block event_driven_runner_services_every_window_after_one_wait:
     var wakeQueued: Atomic[bool]

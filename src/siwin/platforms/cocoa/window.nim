@@ -1551,6 +1551,8 @@ proc clearMarkedText(window: WindowCocoa, view: NSView) =
   if inputContext != nil:
     inputContext.discardMarkedText()
 
+proc renderResize(window: WindowCocoa)
+
 proc init =
   if initialized: return
   defer: initialized = true
@@ -1572,7 +1574,11 @@ proc init =
       if window.backdrop.kind != wbkNone:
         window.applyBackdropState()
       window.eventsHandler.pushEvent onResize, ResizeEvent(window: window, size: window.m_size)
-      window.redrawRequested = true
+      # A resize made by the frame being rendered waits for the next pass.
+      if window.m_rendersResizeSynchronously and not window.m_renderingResize:
+        window.renderResize()
+      else:
+        window.redrawRequested = true
   
   proc scaledMousePos(window: WindowCocoa, location: NsPoint): Vec2 =
     let contentView = window.handle.contentView
@@ -2270,6 +2276,36 @@ method firstStep*(window: WindowCocoa, makeVisible = true) =
   window.lastTickTime = getMonoTime()
 
 
+proc renderFrame(window: WindowCocoa) =
+  ## Delivers `onRender` and presents the window's own surface.
+  let presentSoftware =
+    window of WindowCocoaSoftwareRendering and
+    window.WindowCocoaSoftwareRendering.softwarePresentEnabled
+  if presentSoftware:
+    window.WindowCocoaSoftwareRendering.resizeSoftwarePixelBuffer(window.m_size)
+  window.eventsHandler.pushEvent onRender, RenderEvent(window: window)
+
+  if presentSoftware:
+    window.WindowCocoaSoftwareRendering.presentSoftwarePixelBuffer()
+  elif window of WindowCocoaOpengl and window.WindowCocoaOpengl.openglPresentEnabled:
+    window.WindowCocoaOpengl.swapBuffers()
+
+method `rendersResizeSynchronously=`*(window: WindowCocoa, v: bool) =
+  window.m_rendersResizeSynchronously = v
+
+proc renderResize(window: WindowCocoa) =
+  ## Renders inside AppKit's resize step. AppKit commits the new window size
+  ## after this returns, in the same Core Animation transaction as anything
+  ## the frame presents with it.
+  window.redrawRequested = false
+  if window of WindowCocoaOpengl and window.WindowCocoaOpengl.openglPresentEnabled:
+    window.WindowCocoaOpengl.makeCurrent()
+  window.m_renderingResize = true
+  try:
+    window.renderFrame()
+  finally:
+    window.m_renderingResize = false
+
 method serviceWindow*(window: WindowCocoa) =
   window.refreshModifiers()
 
@@ -2282,17 +2318,7 @@ method serviceWindow*(window: WindowCocoa) =
   
   if window.redrawRequested:
     window.redrawRequested = false
-    let presentSoftware =
-      window of WindowCocoaSoftwareRendering and
-      window.WindowCocoaSoftwareRendering.softwarePresentEnabled
-    if presentSoftware:
-      window.WindowCocoaSoftwareRendering.resizeSoftwarePixelBuffer(window.m_size)
-    window.eventsHandler.pushEvent onRender, RenderEvent(window: window)
-    
-    if presentSoftware:
-      window.WindowCocoaSoftwareRendering.presentSoftwarePixelBuffer()
-    elif window of WindowCocoaOpengl and window.WindowCocoaOpengl.openglPresentEnabled:
-      window.WindowCocoaOpengl.swapBuffers()
+    window.renderFrame()
 
 method serviceWindow*(window: WindowCocoaOpengl) =
   if window.openglPresentEnabled:

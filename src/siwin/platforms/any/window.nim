@@ -381,6 +381,8 @@ type
     m_visible: bool
     m_resizable: bool
     m_preservesContentDuringLiveResize: bool
+    m_rendersResizeSynchronously: bool
+    m_renderingResize: bool
     m_minSize: IVec2
     m_maxSize: IVec2
 
@@ -484,6 +486,15 @@ proc visible*(window: Window): bool = window.m_visible
 proc resizable*(window: Window): bool = window.m_resizable
 proc preservesContentDuringLiveResize*(window: Window): bool =
   window.m_preservesContentDuringLiveResize
+proc rendersResizeSynchronously*(window: Window): bool =
+  ## Whether native resizes render before the new size reaches the screen.
+  ## Stays false where the platform does not support it; see
+  ## `rendersResizeSynchronously=`.
+  window.m_rendersResizeSynchronously
+proc renderingResize*(window: Window): bool =
+  ## True while `onRender` draws the frame for a native resize in progress.
+  ## A renderer can present that frame together with the window's new size.
+  window.m_renderingResize
 proc minSize*(window: Window): IVec2 = window.m_minSize
 proc maxSize*(window: Window): IVec2 = window.m_maxSize
 
@@ -610,6 +621,16 @@ method `resizable=`*(window: Window, v: bool) {.base.} = discard
 
 method `preservesContentDuringLiveResize=`*(window: Window, v: bool) {.base.} =
   window.m_preservesContentDuringLiveResize = v
+
+method `rendersResizeSynchronously=`*(window: Window, v: bool) {.base.} =
+  ## Opts into render callbacks that synchronize with native resizes.
+  ## Cocoa calls `onRender` inside AppKit's resize step. On X11, the service
+  ## pass calls it before acknowledging a window-manager sync request. On
+  ## Wayland, the service pass calls it after configure acknowledgement and
+  ## before swapping the new buffer. `renderingResize` is true during each
+  ## callback. X11 compositors that support extended sync hold the old frame
+  ## until acknowledgement.
+  discard
 
 method `minSize=`*(window: Window, v: IVec2) {.base.} = discard
   ## set minimum size
