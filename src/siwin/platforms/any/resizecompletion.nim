@@ -27,13 +27,15 @@ elif hasTimedCondition:
       {.importc: "pthread_cond_init", header: "<pthread.h>".}
 
 type
-  ResizePresentProc* = proc(payload: pointer) {.nimcall.}
+  ResizePresentProc*[T] = proc(payload: var T) {.nimcall.}
+    ## Presents an owned payload of type `T` on the window thread.
   ResizeReleaseProc* = proc(payload: pointer) {.nimcall, gcsafe, raises: [].}
+  RawResizePresentProc = proc(payload: pointer) {.nimcall.}
 
   ResizePresentation* = object
     ## Move-only presentation and payload for one synchronized resize frame.
     payload: pointer
-    present: ResizePresentProc
+    present: RawResizePresentProc
     release: ResizeReleaseProc
 
   ResizeCompletionState = object
@@ -92,7 +94,7 @@ proc `=dup`(completion: ResizeCompletion): ResizeCompletion =
     result.state = completion.state
 
 proc newResizePresentation*(
-    payload: pointer, present: ResizePresentProc, release: ResizeReleaseProc = nil,
+    payload: pointer, present: RawResizePresentProc, release: ResizeReleaseProc = nil,
 ): ResizePresentation =
   ## Transfers a payload in shared or foreign storage. Siwin calls `present`
   ## on the window thread if the frame is accepted. `release`, when provided,
@@ -102,12 +104,12 @@ proc newResizePresentation*(
 
 when defined(gcArc) or defined(gcOrc) or defined(gcAtomicArc):
   proc newResizePresentation*[T](
-      value: sink Isolated[T], present: proc(value: var T) {.nimcall.},
+      value: sink Isolated[T], present: ResizePresentProc[T],
   ): ResizePresentation =
     ## Moves an isolated value into shared storage and destroys it after use.
     type Payload = object
       value: T
-      present: proc(value: var T) {.nimcall.}
+      present: ResizePresentProc[T]
 
     proc presentValue(raw: pointer) {.nimcall.} =
       let payload = cast[ptr Payload](raw)

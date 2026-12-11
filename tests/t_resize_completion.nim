@@ -117,8 +117,9 @@ when defined(gcArc) or defined(gcOrc) or defined(gcAtomicArc):
     released.store(0)
     window.eventsHandler.onRender = proc(event: RenderEvent) =
       let completion = event.deferResizeCompletion()
+      let present: ResizePresentProc[Frame] = presentFrame
       doAssert completion.complete(
-        newResizePresentation(isolate(Frame(pixels: @[1, 2, 3])), presentFrame)
+        newResizePresentation(isolate(Frame(pixels: @[1, 2, 3])), present)
       )
     window.dispatchWindowRender()
     doAssert presentedOn.load() == 1

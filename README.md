@@ -105,10 +105,10 @@ After `onRender` returns, Siwin waits up to one second without dispatching
 events. The worker must be able to finish while the window thread waits. An
 accepted `ResizePresentation` runs its `nimcall` callback on the window thread
 before Siwin finishes the resize. With ARC, ORC, or atomic ARC, pass an
-`Isolated[T]` and a callback that takes `var T`. Siwin owns and destroys the
-value. For explicit ownership, including with refc, pass a payload pointer
-in shared or foreign storage, a presentation callback, and a release callback.
-The release callback runs exactly once and must be safe on either thread.
+`Isolated[T]` and a `ResizePresentProc[T]` that takes `var T`. Siwin owns and
+destroys the value. For explicit ownership, including with refc, pass a payload
+pointer in shared or foreign storage, a presentation callback, and a release
+callback. The release callback runs exactly once and must be safe on either thread.
 
 If the window closes in `onRender`, Siwin discards the presentation. After a
 timeout, the resize proceeds. Completing an expired, empty, or already-signaled
