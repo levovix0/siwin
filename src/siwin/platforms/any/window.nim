@@ -623,12 +623,11 @@ method `preservesContentDuringLiveResize=`*(window: Window, v: bool) {.base.} =
   window.m_preservesContentDuringLiveResize = v
 
 method `rendersResizeSynchronously=`*(window: Window, v: bool) {.base.} =
-  ## When enabled, a native resize delivers `onRender` right after `onResize`,
-  ## within the platform's resize step, instead of on the next service pass.
-  ## `renderingResize` is true during that render, and no further redraw is
-  ## scheduled for the resize. The platform then shows the new size together
-  ## with its frame, instead of around the previous one. Supported on macOS;
-  ## elsewhere this does nothing and resizes render as before.
+  ## Opts into render callbacks that synchronize with native resizes.
+  ## Cocoa calls `onRender` inside AppKit's resize step. On X11, the service
+  ## pass calls it before acknowledging a window-manager sync request.
+  ## `renderingResize` is true during either callback. X11 compositors that
+  ## support the extended sync protocol hold the old frame until acknowledgement.
   discard
 
 method `minSize=`*(window: Window, v: IVec2) {.base.} = discard
