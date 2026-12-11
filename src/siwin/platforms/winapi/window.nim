@@ -760,6 +760,22 @@ method step*(window: WindowWinapi) =
   window.serviceWindow()
 
 
+proc reportClientResize(window: WindowWinapi): bool =
+  let rect = window.handle.clientRect
+  let size = ivec2(rect.right, rect.bottom)
+  if size == window.m_size:
+    return
+
+  window.m_size = size
+  if window of WindowWinapiSoftwareRendering:
+    resizeBufferIfNeeded window.WindowWinapiSoftwareRendering.buffer, size
+
+  window.eventsHandler.pushEvent onResize, ResizeEvent(
+    window: window, size: size, initial: false
+  )
+  true
+
+
 proc poolEvent(window: WindowWinapi, message: Uint, wParam: WParam, lParam: LParam): LResult =
   updateWindowState(window)
 
@@ -790,18 +806,9 @@ proc poolEvent(window: WindowWinapi, message: Uint, wParam: WParam, lParam: LPar
       )
     window.handle.EndPaint(paint.addr)
 
-    let rect = window.handle.clientRect
-    if rect.right != window.m_size.x or rect.bottom != window.m_size.y:
-      window.m_size = ivec2(rect.right, rect.bottom)
-  
-      if window of WindowWinapiSoftwareRendering:
-        resizeBufferIfNeeded window.WindowWinapiSoftwareRendering.buffer, window.m_size
-
-      window.eventsHandler.pushEvent onResize, ResizeEvent(window: window, size: window.m_size, initial: false)
-      window.redrawRequested = true
-
-    # Native damage needs presentation even when the client size is unchanged.
-    if hasPaintDamage:
+    let resized = window.reportClientResize()
+    # Native damage also requests presentation.
+    if resized or hasPaintDamage:
       window.redrawRequested = true
 
 
