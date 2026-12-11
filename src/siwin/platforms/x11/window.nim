@@ -1690,7 +1690,8 @@ method serviceWindow*(window: WindowX11) =
   window.eventsHandler.onTick.pushEvent TickEvent(window: window, deltaTime: nows - window.lastTickTime)
   window.lastTickTime = nows
 
-  if window.redrawRequested and not window.m_renderingResize:
+  if not window.closed and window.redrawRequested and not window.m_renderingResize and
+      not window.dispatchingRender:
     let
       syncRequested = window.syncState == SyncState.syncAndConfigureRecieved
       extended = syncRequested and window.extendedSyncRequest

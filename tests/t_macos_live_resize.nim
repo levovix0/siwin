@@ -5,6 +5,7 @@ when defined(macosx):
   import pkg/vmath
   import pkg/darwin/app_kit/nsview
   import pkg/darwin/objc/runtime
+  from pkg/darwin/opengl/cgltypes import CGLContextObj
 
   import siwin
   import siwin/platforms/cocoa/window
@@ -12,6 +13,8 @@ when defined(macosx):
   proc nativePreservesContentDuringLiveResize(
     view: NSView
   ): bool {.objc: "preservesContentDuringLiveResize".}
+
+  proc CGLGetCurrentContext(): CGLContextObj {.importc, header: "<OpenGL/OpenGL.h>".}
 
   var resizePresentations: int
 
@@ -75,3 +78,81 @@ when defined(macosx):
     doAssert renders == 1, "without the option, resizes render on the next pass"
     testWindow.serviceWindow()
     doAssert renders == 2 and resizeRenders == 1
+
+  block macosReentrantResizeRender:
+    let testWindow = newOpenglWindowCocoa(
+      size = ivec2(320, 240),
+      title = "siwin reentrant resize render test",
+      vsync = false,
+    )
+    defer:
+      if testWindow.opened:
+        testWindow.close()
+
+    testWindow.rendersResizeSynchronously = true
+    var renders: int
+    testWindow.eventsHandler.onRender = proc(e: RenderEvent) =
+      inc renders
+      case renders
+      of 1:
+        doAssert not e.window.renderingResize
+        testWindow.size = ivec2(360, 270)
+        doAssert renders == 1, "resizing during a frame queues the next render"
+      of 3:
+        doAssert e.window.renderingResize
+        let completion = e.deferResizeCompletion()
+        testWindow.redraw()
+        testWindow.serviceWindow()
+        doAssert renders == 3, "servicing a frame cannot reenter onRender"
+        doAssert completion.complete(), "the outer frame still owns its completion"
+      else:
+        doAssert not e.window.renderingResize
+    testWindow.redraw()
+    testWindow.serviceWindow()
+    testWindow.serviceWindow()
+    doAssert renders == 2
+    testWindow.size = ivec2(320, 240)
+    testWindow.serviceWindow()
+    doAssert renders == 4
+
+  block macosCloseDuringResize:
+    let testWindow = newOpenglWindowCocoa(
+      size = ivec2(320, 240),
+      title = "siwin close during resize test",
+      vsync = false,
+    )
+    defer:
+      if testWindow.opened:
+        testWindow.close()
+
+    testWindow.rendersResizeSynchronously = true
+    var renders: int
+    testWindow.eventsHandler.onResize = proc(e: ResizeEvent) = e.window.close()
+    testWindow.eventsHandler.onRender = proc(e: RenderEvent) = inc renders
+    testWindow.size = ivec2(360, 270)
+    doAssert testWindow.closed
+    doAssert renders == 0
+
+  block macosResizePreservesOpenGlContext:
+    let first = newOpenglWindowCocoa(size = ivec2(320, 240), vsync = false)
+    let second = newOpenglWindowCocoa(size = ivec2(320, 240), vsync = false)
+    defer:
+      second.close()
+      first.close()
+
+    second.makeCurrent()
+    let secondContext = CGLGetCurrentContext()
+    second.rendersResizeSynchronously = true
+    var resizeRenders: int
+    second.eventsHandler.onRender = proc(e: RenderEvent) =
+      doAssert e.window.renderingResize
+      doAssert CGLGetCurrentContext() == secondContext
+      inc resizeRenders
+    first.eventsHandler.onRender = proc(e: RenderEvent) =
+      let firstContext = CGLGetCurrentContext()
+      doAssert firstContext != secondContext
+      second.size = ivec2(360, 270)
+      doAssert CGLGetCurrentContext() == firstContext
+    first.redraw()
+    first.serviceWindow()
+    doAssert resizeRenders == 1

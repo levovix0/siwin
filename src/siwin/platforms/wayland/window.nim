@@ -2468,6 +2468,7 @@ method serviceWindow*(window: WindowWayland) =
 
   # A resize handler may pump the event loop before the final configure is acknowledged.
   if window.redrawRequested and not window.m_renderingResize and
+      not window.dispatchingRender and
       not (window.m_rendersResizeSynchronously and window.configurePending):
     window.redrawRequested = false
 

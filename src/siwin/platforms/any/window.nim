@@ -385,6 +385,7 @@ type
     m_preservesContentDuringLiveResize: bool
     m_rendersResizeSynchronously: bool
     m_renderingResize: bool
+    dispatchingRender: bool
     acceptsResizeCompletion: bool
     resizeCompletion: ResizeCompletion
     m_minSize: IVec2
@@ -514,8 +515,10 @@ proc deferResizeCompletion*(event: RenderEvent): ResizeCompletion =
 proc dispatchWindowRender*(window: Window) =
   ## Backend hook that delivers `onRender` and completes any deferred resize.
   let onRender = window.eventsHandler.onRender
-  if onRender == nil:
+  if onRender == nil or window.dispatchingRender:
     return
+  window.dispatchingRender = true
+  defer: window.dispatchingRender = false
   if not window.m_renderingResize:
     onRender(RenderEvent(window: window))
     return

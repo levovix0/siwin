@@ -1,5 +1,6 @@
 import std/[atomics, importutils, tables, times, monotimes, os, unicode, uri, sequtils, strutils, strformat, math]
 import pkg/[vmath]
+from pkg/darwin/opengl/cgltypes import CGLContextObj
 from pkg/darwin/quartz_core/calayer import CALayer
 from pkg/darwin/quartz_core/cametal_layer import CAMetalLayer
 from pkg/darwin/objc/runtime import ObjcClass, ID, SEL, alloc, new, addClass, selector, callSuper
@@ -9,6 +10,7 @@ import ../any/[window, clipboards, windowUtils]
 import ./[modifierstate, extras]
 
 {.passL: "-framework Cocoa".}
+{.passL: "-framework OpenGL".}
 
 privateAccess Window
 privateAccess SiwinGlobals
@@ -45,6 +47,11 @@ proc getRectsExposedDuringLiveResize(
   view: NSView, rects: ptr NSRect, count: ptr NSInteger
 ) {.objc: "getRectsExposedDuringLiveResize:count:".}
 proc setNeedsDisplayInRect(view: NSView, rect: NSRect) {.objc: "setNeedsDisplayInRect:".}
+
+proc CGLGetCurrentContext(): CGLContextObj {.importc, header: "<OpenGL/OpenGL.h>".}
+proc CGLSetCurrentContext(context: CGLContextObj): cint {.importc, header: "<OpenGL/OpenGL.h>".}
+proc CGLRetainContext(context: CGLContextObj): CGLContextObj {.importc, header: "<OpenGL/OpenGL.h>".}
+proc CGLReleaseContext(context: CGLContextObj) {.importc, header: "<OpenGL/OpenGL.h>".}
 
 type
   NSVisualEffectView = ptr object of NSView
@@ -1574,8 +1581,11 @@ proc init =
       if window.backdrop.kind != wbkNone:
         window.applyBackdropState()
       window.eventsHandler.pushEvent onResize, ResizeEvent(window: window, size: window.m_size)
+      if not window.opened:
+        return
       # A resize made by the frame being rendered waits for the next pass.
-      if window.m_rendersResizeSynchronously and not window.m_renderingResize:
+      if window.m_rendersResizeSynchronously and not window.m_renderingResize and
+          not window.dispatchingRender:
         window.renderResize()
       else:
         window.redrawRequested = true
@@ -2300,7 +2310,17 @@ proc renderResize(window: WindowCocoa) =
   ## after this returns, in the same Core Animation transaction as anything
   ## the frame presents with it.
   window.redrawRequested = false
-  if window of WindowCocoaOpengl and window.WindowCocoaOpengl.openglPresentEnabled:
+  let usesOpenGl =
+    window of WindowCocoaOpengl and window.WindowCocoaOpengl.openglPresentEnabled
+  let previousContext = if usesOpenGl: CGLGetCurrentContext() else: nil
+  if previousContext != nil:
+    discard CGLRetainContext(previousContext)
+  defer:
+    if usesOpenGl:
+      discard CGLSetCurrentContext(previousContext)
+      if previousContext != nil:
+        CGLReleaseContext(previousContext)
+  if usesOpenGl:
     window.WindowCocoaOpengl.makeCurrent()
   window.m_renderingResize = true
   try:
@@ -2318,7 +2338,8 @@ method serviceWindow*(window: WindowCocoa) =
   )
   window.lastTickTime = now
   
-  if window.redrawRequested:
+  if window.opened and window.redrawRequested and not window.m_renderingResize and
+      not window.dispatchingRender:
     window.redrawRequested = false
     window.renderFrame()
 
