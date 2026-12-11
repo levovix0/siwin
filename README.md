@@ -98,17 +98,21 @@ onRender(event):
 render thread:
   draw the requested frame
   if this thread owns presentation: present, then complete(handle)
-  else: complete(handle, isolate(the ResizePresentation that presents this frame))
+  else: complete(handle, newResizePresentation(frame payload, present callback))
 ```
 
 After `onRender` returns, Siwin waits up to one second without dispatching
 events. The worker must be able to finish while the window thread waits. An
-accepted `ResizePresentation` runs on the window thread before Siwin finishes
-the resize. Transfer ownership of any resources it needs with the closure
-using `std/isolation`. If the window closes in `onRender`, Siwin discards the
-presentation. After a timeout, the resize proceeds. Completing an expired,
-empty, or already-signaled handle returns false and releases the supplied
-closure without running it.
+accepted `ResizePresentation` runs its `nimcall` callback on the window thread
+before Siwin finishes the resize. With ARC, ORC, or atomic ARC, pass an
+`Isolated[T]` and a callback that takes `var T`. Siwin owns and destroys the
+value. For explicit ownership, including with refc, pass a payload pointer
+in shared or foreign storage, a presentation callback, and a release callback.
+The release callback runs exactly once and must be safe on either thread.
+
+If the window closes in `onRender`, Siwin discards the presentation. After a
+timeout, the resize proceeds. Completing an expired, empty, or already-signaled
+handle returns false and releases the supplied payload without presenting it.
 
 ## software-rendering window
 ```nim

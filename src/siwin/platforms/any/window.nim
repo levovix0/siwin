@@ -3,7 +3,8 @@ import pkg/[vmath]
 import ../../[siwindefs, colorutils]
 import ./[clipboards, resizecompletion]
 
-export ResizeCompletion, ResizePresentation, resizecompletion.isNil, resizecompletion.complete
+export ResizeCompletion, ResizePresentation, ResizePresentProc, ResizeReleaseProc,
+  newResizePresentation, resizecompletion.isNil, resizecompletion.complete
 
 
 when siwin_use_pure_enums:

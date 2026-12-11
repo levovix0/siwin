@@ -1,5 +1,8 @@
-import std/[atomics, isolation, locks, monotimes, os, times]
+import std/[atomics, locks, monotimes, os, times]
 import ../../siwindefs
+
+when defined(gcArc) or defined(gcOrc) or defined(gcAtomicArc):
+  import std/isolation
 
 const hasTimedCondition =
   defined(windows) or (not defined(ios) and
@@ -24,9 +27,14 @@ elif hasTimedCondition:
       {.importc: "pthread_cond_init", header: "<pthread.h>".}
 
 type
-  ResizePresentation* = proc() {.closure.}
-    ## Optional presentation work to run on the window thread before the
-    ## native resize finishes. Transfer it with `std/isolation`.
+  ResizePresentProc* = proc(payload: pointer) {.nimcall.}
+  ResizeReleaseProc* = proc(payload: pointer) {.nimcall, gcsafe, raises: [].}
+
+  ResizePresentation* = object
+    ## Move-only presentation and payload for one synchronized resize frame.
+    payload: pointer
+    present: ResizePresentProc
+    release: ResizeReleaseProc
 
   ResizeCompletionState = object
     owners: Atomic[int]
@@ -35,11 +43,30 @@ type
       changed: Cond
       timedWait: bool
     ready, finished: bool
-    presentation: Isolated[ResizePresentation]
+    presentation: ResizePresentation
 
   ResizeCompletion* = object
     ## A copyable handle to finish one resize frame from a render thread.
     state: ptr ResizeCompletionState
+
+proc `=destroy`*(presentation: ResizePresentation) {.siwin_destructor.} =
+  if presentation.release != nil:
+    presentation.release(presentation.payload)
+
+proc `=wasMoved`*(presentation: var ResizePresentation) =
+  presentation.payload = nil
+  presentation.present = nil
+  presentation.release = nil
+
+proc `=copy`*(dest: var ResizePresentation, source: ResizePresentation) {.error.}
+proc `=dup`*(presentation: ResizePresentation): ResizePresentation {.error.}
+
+when compileOption("mm", "refc"):
+  proc `=deepCopy`(state: ptr ResizeCompletionState): ptr ResizeCompletionState =
+    # Refc's thread argument copy traverses fields without using `=copy`.
+    if state != nil:
+      discard state.owners.fetchAdd(1, moRelaxed)
+    state
 
 proc `=destroy`(completion: ResizeCompletion) {.siwin_destructor.} =
   let state = completion.state
@@ -64,6 +91,38 @@ proc `=dup`(completion: ResizeCompletion): ResizeCompletion =
     discard completion.state.owners.fetchAdd(1, moRelaxed)
     result.state = completion.state
 
+proc newResizePresentation*(
+    payload: pointer, present: ResizePresentProc, release: ResizeReleaseProc = nil,
+): ResizePresentation =
+  ## Transfers a payload in shared or foreign storage. Siwin calls `present`
+  ## on the window thread if the frame is accepted. `release`, when provided,
+  ## runs exactly once after presentation or discard and must be safe on
+  ## either thread. A borrowed payload must stay valid for the handoff.
+  ResizePresentation(payload: payload, present: present, release: release)
+
+when defined(gcArc) or defined(gcOrc) or defined(gcAtomicArc):
+  proc newResizePresentation*[T](
+      value: sink Isolated[T], present: proc(value: var T) {.nimcall.},
+  ): ResizePresentation =
+    ## Moves an isolated value into shared storage and destroys it after use.
+    type Payload = object
+      value: T
+      present: proc(value: var T) {.nimcall.}
+
+    proc presentValue(raw: pointer) {.nimcall.} =
+      let payload = cast[ptr Payload](raw)
+      payload.present(payload.value)
+
+    proc releaseValue(raw: pointer) {.nimcall, gcsafe, raises: [].} =
+      let payload = cast[ptr Payload](raw)
+      `=destroy`(payload.value)
+      deallocShared(payload)
+
+    let payload = cast[ptr Payload](allocShared0(sizeof(Payload)))
+    payload.value = value.extract()
+    payload.present = present
+    newResizePresentation(payload, presentValue, releaseValue)
+
 proc newResizeCompletion*(): ResizeCompletion =
   result.state = cast[ptr ResizeCompletionState](allocShared0(sizeof(ResizeCompletionState)))
   result.state.owners.store(1, moRelaxed)
@@ -87,12 +146,12 @@ func isNil*(completion: ResizeCompletion): bool =
 
 proc complete*(
     completion: ResizeCompletion,
-    presentation: sink Isolated[ResizePresentation] = default(Isolated[ResizePresentation]),
+    presentation: sink ResizePresentation = default(ResizePresentation),
 ): bool {.gcsafe, discardable.} =
   ## Signals that the frame is ready. Siwin runs an optional `presentation`
   ## on the window thread while finishing the resize. Returns false if the
   ## handle is empty, already signaled, or the resize has ended. In that case
-  ## the supplied presentation is discarded and its captures are released.
+  ## the supplied presentation is discarded and its payload is released.
   let state = completion.state
   if state == nil:
     return false
@@ -135,7 +194,7 @@ proc finishResizeCompletion*(completion: ResizeCompletion, waitForFrame: bool) =
   if state == nil:
     return
   let deadline = getMonoTime() + initDuration(seconds = 1)
-  var presentation: Isolated[ResizePresentation]
+  var presentation: ResizePresentation
   withLock state.lock:
     while waitForFrame and not state.ready:
       let remaining = deadline - getMonoTime()
@@ -144,7 +203,5 @@ proc finishResizeCompletion*(completion: ResizeCompletion, waitForFrame: bool) =
       state.waitForChange(remaining)
     state.finished = true
     presentation = move state.presentation
-  if waitForFrame:
-    let present = presentation.extract()
-    if present != nil:
-      present()
+  if waitForFrame and presentation.present != nil:
+    presentation.present(presentation.payload)

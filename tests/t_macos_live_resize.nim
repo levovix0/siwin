@@ -1,7 +1,6 @@
 import std/assertions
 
 when defined(macosx):
-  import std/isolation
   import pkg/vmath
   import pkg/darwin/app_kit/nsview
   import pkg/darwin/objc/runtime
@@ -18,7 +17,7 @@ when defined(macosx):
 
   var resizePresentations: int
 
-  proc recordResizePresentation() =
+  proc recordResizePresentation(payload: pointer) {.nimcall.} =
     inc resizePresentations
 
   block macosOpenGlLiveResizePreservation:
@@ -60,7 +59,7 @@ when defined(macosx):
       if e.window.renderingResize:
         inc resizeRenders
         let completion = e.deferResizeCompletion()
-        doAssert completion.complete(isolate(ResizePresentation(recordResizePresentation)))
+        doAssert completion.complete(newResizePresentation(nil, recordResizePresentation))
 
     doAssert not testWindow.rendersResizeSynchronously
     testWindow.rendersResizeSynchronously = true
