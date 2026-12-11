@@ -625,9 +625,11 @@ method `preservesContentDuringLiveResize=`*(window: Window, v: bool) {.base.} =
 method `rendersResizeSynchronously=`*(window: Window, v: bool) {.base.} =
   ## Opts into render callbacks that synchronize with native resizes.
   ## Cocoa calls `onRender` inside AppKit's resize step. On X11, the service
-  ## pass calls it before acknowledging a window-manager sync request.
-  ## `renderingResize` is true during either callback. X11 compositors that
-  ## support the extended sync protocol hold the old frame until acknowledgement.
+  ## pass calls it before acknowledging a window-manager sync request. On
+  ## Wayland, the service pass calls it after configure acknowledgement and
+  ## before swapping the new buffer. `renderingResize` is true during each
+  ## callback. X11 compositors that support extended sync hold the old frame
+  ## until acknowledgement.
   discard
 
 method `minSize=`*(window: Window, v: IVec2) {.base.} = discard

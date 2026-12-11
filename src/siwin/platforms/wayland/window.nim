@@ -105,6 +105,8 @@ type
     lastPressedKeyTime: MonoTime
     lastKeyRepeatedTime: MonoTime
     initialConfigureReceived: bool
+    configurePending: bool
+    resizeRenderPending: bool
     initialResizeEventSent: bool
       ## resizes happening before `firstStep` (initial configure, scale changes)
       ## only update the window silently, so the first delivered ResizeEvent
@@ -748,6 +750,10 @@ proc createLibdecorFrameIface(): LibdecorFrameInterface =
   LibdecorFrameInterface(
     configure: proc(frame: LibdecorFrame, cfg: LibdecorConfiguration, userData: pointer) {.cdecl.} =
       let win = cast[WindowWayland](userData)
+      let wasConfiguring = win.configurePending
+      win.configurePending = true
+      defer:
+        win.configurePending = wasConfiguring
       win.initialConfigureReceived = true
       var w, h: cint
       if libdecor_configuration_get_content_size(cfg, frame, w.addr, h.addr):
@@ -781,7 +787,9 @@ proc createLibdecorFrameIface(): LibdecorFrameInterface =
     ,
     commit: proc(frame: LibdecorFrame, userData: pointer) {.cdecl.} =
       let win = cast[WindowWayland](userData)
-      commit win.surface
+      # A resize commits the synchronized decoration subsurfaces with the new buffer.
+      if not win.resizeRenderPending:
+        commit win.surface
     ,
     dismissPopup: nil)
 
@@ -883,6 +891,14 @@ proc createPopupPositioner(window: WindowWayland): Xdg_positioner =
     result.set_parent_size(parent.m_size.x, parent.m_size.y)
 
 
+proc reportResize(window: WindowWayland) =
+  if not window.initialResizeEventSent or not window.opened:
+    return
+  if window.m_rendersResizeSynchronously:
+    window.resizeRenderPending = true
+    window.redraw()
+  window.eventsHandler.onResize.pushEvent ResizeEvent(window: window, size: window.size)
+
 proc resize(window: WindowWayland, size: IVec2) =
   if window.releasing:
     return
@@ -901,18 +917,14 @@ proc resize(window: WindowWayland, size: IVec2) =
       window.toplevelSetMinSize(window.m_size.x, window.m_size.y)
       window.toplevelSetMaxSize(window.m_size.x, window.m_size.y)
 
-    if window.initialResizeEventSent:
-      window.eventsHandler.onResize.pushEvent ResizeEvent(window: window, size: window.size)
   of WindowWaylandKind.PopupSurface:
     if window.xdgSurface != nil:
       window.xdgSurface.set_window_geometry(0, 0, window.m_size.x, window.m_size.y)
-    if window.initialResizeEventSent:
-      window.eventsHandler.onResize.pushEvent ResizeEvent(window: window, size: window.size)
-
   of WindowWaylandKind.LayerSurface:
     window.layerShellSurface.set_size(window.m_size.x.uint32, window.m_size.y.uint32)
-    if window.initialResizeEventSent:
-      window.eventsHandler.onResize.pushEvent ResizeEvent(window: window, size: window.size)
+
+  window.reportResize()
+  if window.kind == WindowWaylandKind.LayerSurface:
     window.redraw()
 
 
@@ -967,6 +979,11 @@ method `frameless=`*(window: WindowWayland, v: bool) =
   if window.m_fullscreen: return  # no system decorations needed for fullscreen windows
   window.setFrameless(v)
 
+
+method `rendersResizeSynchronously=`*(window: WindowWayland, v: bool) =
+  window.m_rendersResizeSynchronously = v
+  if not v:
+    window.resizeRenderPending = false
 
 method `size=`*(window: WindowWayland, v: IVec2) =
   if window.fullscreen:
@@ -1343,6 +1360,8 @@ proc configureSurface*(window: WindowWayland)
 method `visible=`*(window: WindowWayland, v: bool) =
   if v == window.m_visible: return
   window.m_visible = v
+  if v and window.resizeRenderPending:
+    window.redraw()
   # Wayland has no hide request: a surface is unmapped by committing a null
   # buffer, and is mapped again by starting over -- an initial commit
   # without a buffer, then the configure acknowledged before the next
@@ -1846,8 +1865,7 @@ proc setupWindow*(window: WindowWayland, fullscreen, frameless, transparent: boo
     window.surface.set_buffer_scale(window.bufferScale())
     if window.m_size.x > 0 and window.m_size.y > 0:
       window.doResize(window.m_size)
-      if window.opened and window.initialResizeEventSent:
-        window.eventsHandler.onResize.pushEvent ResizeEvent(window: window, size: window.size)
+      window.reportResize()
       window.redraw()
 
   expectExtension window.globals.compositor
@@ -1931,6 +1949,7 @@ proc setupWindow*(window: WindowWayland, fullscreen, frameless, transparent: boo
       window.xdgSurface.onConfigure:
         window.initialConfigureReceived = true
         window.xdgSurface.ack_configure(serial)
+        window.configurePending = false
         redraw window
 
       window.fullscreen = fullscreen
@@ -1946,6 +1965,7 @@ proc setupWindow*(window: WindowWayland, fullscreen, frameless, transparent: boo
           window.close()
 
       window.xdgToplevel.onConfigure:
+        window.configurePending = true
         window.resize(ivec2(width, height))
 
         let states = states.toSeq(`XdgToplevel / State`)
@@ -1981,6 +2001,7 @@ proc setupWindow*(window: WindowWayland, fullscreen, frameless, transparent: boo
     window.xdgSurface.onConfigure:
       window.initialConfigureReceived = true
       window.xdgSurface.ack_configure(serial)
+      window.configurePending = false
       redraw window
 
     window.setupOpaqueRegion(size, transparent)
@@ -1994,6 +2015,7 @@ proc setupWindow*(window: WindowWayland, fullscreen, frameless, transparent: boo
       window.m_closed = true
 
     window.xdgPopup.onConfigure:
+      window.configurePending = true
       # Configured positions are relative to the parent's window geometry.
       window.m_pos = parent.pos + window.reportedPos(ivec2(x, y) - parent.popupFrameOffset())
       window.resize(ivec2(width, height))
@@ -2444,16 +2466,23 @@ method serviceWindow*(window: WindowWayland) =
   closeIfNeeded()
   window.lastTickTime = nows
 
-  if window.redrawRequested:
+  # A resize handler may pump the event loop before the final configure is acknowledged.
+  if window.redrawRequested and not window.m_renderingResize and
+      not (window.m_rendersResizeSynchronously and window.configurePending):
     window.redrawRequested = false
 
     if window.m_visible:
-      if window.opened: window.eventsHandler.onRender.pushEvent RenderEvent(window: window)
-      closeIfNeeded()
-
-      window.swapBuffers()
-
-      discard wl_display_flush window.globals.display.raw
+      window.m_renderingResize = window.resizeRenderPending
+      window.resizeRenderPending = false
+      try:
+        if window.opened: window.eventsHandler.onRender.pushEvent RenderEvent(window: window)
+        closeIfNeeded()
+        # A resize during onRender leaves the new buffer for the next render.
+        if not window.resizeRenderPending:
+          window.swapBuffers()
+        discard wl_display_flush window.globals.display.raw
+      finally:
+        window.m_renderingResize = false
 
 
 method step*(window: WindowWayland) =
