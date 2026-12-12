@@ -54,6 +54,14 @@ window size, and layer lifetime. A display link delivers `onTick` while
 the scene is active and calls `onRender` for requested redraws. Release
 renderer resources in `onClose` before the scene disconnects.
 
+Pass an optional second callback to `runUIKitApp(connect, onSceneEvent)` to
+receive `UIKitSceneEvent` transitions on the main thread. A temporary
+interruption can deliver `willResignActive` and `didBecomeActive` without
+backgrounding. Save state promptly in `didEnterBackground`, since iOS can
+suspend the app afterward. Restore resources in `willEnterForeground`.
+The display link pauses before `willResignActive` and resumes after
+`didBecomeActive`.
+
 Size and input positions use backing pixels. Divide by `window.uiScale`
 for points. By default the first contact drives the left mouse button.
 Set `separateTouch` to receive every contact through the touch callbacks.

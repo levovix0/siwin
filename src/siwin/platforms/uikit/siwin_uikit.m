@@ -4,7 +4,14 @@
 extern int siwinUIKitConnect(void *view, void *layer);
 extern void siwinUIKitDisconnect(void);
 extern void siwinUIKitSize(int width, int height, float scale);
-extern void siwinUIKitFocus(int focused);
+// Match UIKitSceneEvent in window.nim.
+enum SiwinSceneEvent {
+  SiwinWillEnterForeground,
+  SiwinDidBecomeActive,
+  SiwinWillResignActive,
+  SiwinDidEnterBackground
+};
+extern void siwinUIKitSceneEvent(int event);
 extern void siwinUIKitFrame(void);
 extern void siwinUIKitTouch(uintptr_t key, int phase, float x, float y);
 
@@ -117,14 +124,22 @@ static void sendKeys(NSSet<UIPress *> *presses, BOOL down, BOOL cancelled, BOOL 
   siwinUIKitFrame();
 }
 
+- (void)sceneWillEnterForeground:(UIScene *)scene {
+  siwinUIKitSceneEvent(SiwinWillEnterForeground);
+}
+
 - (void)sceneDidBecomeActive:(UIScene *)scene {
-  siwinUIKitFocus(1);
+  siwinUIKitSceneEvent(SiwinDidBecomeActive);
   self.displayLink.paused = NO;
 }
 
 - (void)sceneWillResignActive:(UIScene *)scene {
   self.displayLink.paused = YES;
-  siwinUIKitFocus(0);
+  siwinUIKitSceneEvent(SiwinWillResignActive);
+}
+
+- (void)sceneDidEnterBackground:(UIScene *)scene {
+  siwinUIKitSceneEvent(SiwinDidEnterBackground);
 }
 
 - (void)sceneDidDisconnect:(UIScene *)scene {

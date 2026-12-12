@@ -13,6 +13,13 @@ import ./input
 privateAccess Window
 
 type
+  UIKitSceneEvent* {.pure.} = enum
+    ## A temporary interruption can resign active without entering the background.
+    willEnterForeground
+    didBecomeActive
+    willResignActive
+    didEnterBackground
+
   WindowUIKit* = ref object of Window
     view, layer: pointer
     scale: float32
@@ -24,6 +31,7 @@ var
   cmdCount {.importc.}: cint
   cmdLine {.importc.}: cstringArray
   setup: proc()
+  sceneEvent: proc(event: UIKitSceneEvent)
   active: WindowUIKit
   sceneView, sceneLayer: pointer
   sceneSize: IVec2
@@ -40,12 +48,15 @@ proc setTextInputActive*(window: Window, enabled: bool): bool {.discardable.} =
     return false
   siwinUIKitSetTextInput(active.view, cint(enabled)).bool
 
-proc runUIKitApp*(onConnect: proc()) =
+proc runUIKitApp*(onConnect: proc(), onSceneEvent: proc(event: UIKitSceneEvent) = nil) =
   ## Enter UIApplicationMain on the main thread. Each time the scene connects,
   ## create one Metal window and install its callbacks in onConnect, then return.
+  ## onSceneEvent runs on the main thread, including while frame delivery
+  ## is paused. Save state in didEnterBackground before iOS can suspend the app.
   if setup != nil or onConnect == nil:
     raise newException(ValueError, "runUIKitApp requires one setup callback")
   setup = onConnect
+  sceneEvent = onSceneEvent
   discard siwinUIKitMain(cmdCount, cmdLine)
 
 proc screenUIKit*(number: int32): Screen =
@@ -140,10 +151,10 @@ proc siwinUIKitConnect(view, layer: pointer): cint {.cdecl, exportc.} =
     )
   cint(active.transparent)
 
-proc siwinUIKitFocus(focused: cint) {.cdecl, exportc.} =
-  if active == nil or active.closed or active.focused == focused.bool:
+proc changeFocus(focused: bool) =
+  if active.focused == focused:
     return
-  active.m_focused = focused.bool
+  active.m_focused = focused
   if active.focused:
     active.lastTickTime = getMonoTime()
     active.redraw()
@@ -159,6 +170,20 @@ proc siwinUIKitFocus(focused: cint) {.cdecl, exportc.} =
         isExternal: true,
       )
     )
+
+proc siwinUIKitSceneEvent(value: cint) {.cdecl, exportc.} =
+  if active == nil or active.closed:
+    return
+  let event = UIKitSceneEvent(value)
+  case event
+  of UIKitSceneEvent.didBecomeActive:
+    changeFocus(true)
+  of UIKitSceneEvent.willResignActive:
+    changeFocus(false)
+  of UIKitSceneEvent.willEnterForeground, UIKitSceneEvent.didEnterBackground:
+    discard
+  if sceneEvent != nil:
+    sceneEvent(event)
 
 proc siwinUIKitFrame() {.cdecl, exportc.} =
   if active != nil:

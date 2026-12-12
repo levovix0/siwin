@@ -24,7 +24,7 @@ when not siwin_use_lib:
   elif defined(ios):
     import ./platforms/uikit/window as uiKitWindow
     export uiKitWindow.runUIKitApp, uiKitWindow.WindowUIKit, uiKitWindow.nativeMetalLayer,
-      uiKitWindow.setTextInputActive
+      uiKitWindow.setTextInputActive, uiKitWindow.UIKitSceneEvent
 
   elif defined(macosx):
     import ./platforms/cocoa/window as cocoaWindow
