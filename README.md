@@ -56,6 +56,60 @@ globals.runEventDriven(window)
 
 This approach handles many windows with a shared event loop.
 
+## synchronized resize rendering
+
+If the contents of a window lag behind while you drag its edge, set
+`window.rendersResizeSynchronously = true`. This asks Siwin to show the
+resized window and the new frame together.
+
+Try dragging the right edge of this window. The blue strip should stay
+eight pixels wide and flush with the edge.
+
+```nim
+import siwin, opengl, vmath
+
+let globals = newSiwinGlobals()
+let window = globals.newOpenglWindow()
+window.rendersResizeSynchronously = true
+opengl.loadExtensions()
+
+window.eventsHandler.onRender = proc(e: RenderEvent) =
+  let size = e.window.size
+  glClearColor(0.1, 0.1, 0.1, 1)
+  glClear(GlColorBufferBit)
+
+  glEnable(GlScissorTest)
+  glScissor(size.x - 8, 0, 8, size.y)
+  glClearColor(0.2, 0.5, 1, 1)
+  glClear(GlColorBufferBit)
+  glDisable(GlScissorTest)
+
+globals.runEventDriven(window)
+```
+
+Draw the whole frame in `onRender` using `e.window.size`. If you need to
+recalculate your layout, do it in `onResize` using `e.size`. On macOS,
+`onRender` can run as soon as `onResize` returns.
+
+The option is off by default. It works on macOS and Wayland, and on X11
+when the window manager supports synchronized resizing. Elsewhere, Siwin
+continues to redraw as usual.
+
+<details>
+<summary>If you render on another thread</summary>
+
+During a synchronized resize, `e.window.renderingResize` is true in
+`onRender`. To have Siwin wait for your renderer, get a handle with
+`let done = e.deferResizeCompletion()`. If `done.isNil`, render as usual.
+Otherwise, send `done` and a copy of the frame data to the render thread.
+Keep the window and event on the window thread.
+
+Call `done.complete()` on the render thread after presenting the frame.
+Siwin waits up to one second after `onRender` returns. It processes no window
+events while waiting. If the wait expires, `done.complete()` returns `false`.
+
+</details>
+
 ## software-rendering window
 ```nim
 import siwin, vmath
