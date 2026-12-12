@@ -58,61 +58,57 @@ This approach handles many windows with a shared event loop.
 
 ## synchronized resize rendering
 
-Set `window.rendersResizeSynchronously = true` to draw a frame for the new
-window size during a native resize. The option defaults to false. Update layout
-from `onResize` and draw the complete frame in `onRender`. During a synchronized
-frame, `event.window.renderingResize` is true.
+If the contents of a window lag behind while you drag its edge, set
+`window.rendersResizeSynchronously = true`. This asks Siwin to show the
+resized window and the new frame together.
 
-* **Cocoa** calls `onRender` immediately after `onResize` inside AppKit's resize
-  callback. Siwin presents its OpenGL or software surface before that callback
-  returns. A Metal presenter can use `CAMetalLayer.presentsWithTransaction` to
-  present the drawable in the same Core Animation transaction.
-* **X11** renders during `serviceWindow()` when a window manager's sync request
-  is paired with a configure event. Siwin acknowledges the request after drawing
-  and swapping. Window managers that support extended sync can keep the previous
-  frame visible until then.
-* **Wayland** renders during `serviceWindow()` after the compositor's configure
-  is acknowledged. Multiple size or scale changes can share one frame at the
-  latest size. On other backends, the option stays false.
+Try dragging the right edge of this window. The blue strip should stay
+eight pixels wide and flush with the edge.
 
-Siwin's `run` and `runEventDriven` loops handle dispatch and service for you.
-If your application owns the loop, call `firstStep()` once, dispatch native
-events with `waitEvents()` or `pollEvents()`, drain your application queues,
-and call `serviceWindow()` for each open window. On Cocoa, both resize callbacks
-can run *inside* native event dispatch. Make the updated layout available to
-`onRender` there, even if your application normally drains its queue later.
+```nim
+import siwin, opengl, vmath
 
-If you render on the window thread, draw in `onRender` and let Siwin present
-its surface, or present your own surface in that callback. If a render thread
-owns the frame, `deferResizeCompletion(event)` gives you one copyable handle
-per synchronized render. Request it in `onRender` and send it with a snapshot
-of the frame inputs. Keep the Siwin window and event on the window thread.
-Give the worker its own frame storage so it can safely finish after a timeout.
+let globals = newSiwinGlobals()
+let window = globals.newOpenglWindow()
+window.rendersResizeSynchronously = true
+opengl.loadExtensions()
 
-```text
-onRender(event):
-  handle = deferResizeCompletion(event)
-  if handle.isNil: use the ordinary render path and return
-  enqueue the frame inputs and handle for the renderer
+window.eventsHandler.onRender = proc(e: RenderEvent) =
+  let size = e.window.size
+  glClearColor(0.1, 0.1, 0.1, 1)
+  glClear(GlColorBufferBit)
 
-render thread:
-  draw the requested frame
-  if this thread owns presentation: present, then complete(handle)
-  else: complete(handle, newResizePresentation(frame payload, present callback))
+  glEnable(GlScissorTest)
+  glScissor(size.x - 8, 0, 8, size.y)
+  glClearColor(0.2, 0.5, 1, 1)
+  glClear(GlColorBufferBit)
+  glDisable(GlScissorTest)
+
+globals.runEventDriven(window)
 ```
 
-After `onRender` returns, Siwin waits up to one second without dispatching
-events. The worker must be able to finish while the window thread waits. An
-accepted `ResizePresentation` runs its `nimcall` callback on the window thread
-before Siwin finishes the resize. With ARC, ORC, or atomic ARC, pass an
-`Isolated[T]` and a `ResizePresentProc[T]` that takes `var T`. Siwin owns and
-destroys the value. For explicit ownership, including with refc, pass a payload
-pointer in shared or foreign storage, a presentation callback, and a release
-callback. The release callback runs exactly once and must be safe on either thread.
+Draw the whole frame in `onRender` using `e.window.size`. If you need to
+recalculate your layout, do it in `onResize` using `e.size`. On macOS,
+`onRender` can run as soon as `onResize` returns.
 
-If the window closes in `onRender`, Siwin discards the presentation. After a
-timeout, the resize proceeds. Completing an expired, empty, or already-signaled
-handle returns false and releases the supplied payload without presenting it.
+The option is off by default. It works on macOS and Wayland, and on X11
+when the window manager supports synchronized resizing. Elsewhere, Siwin
+continues to redraw as usual.
+
+<details>
+<summary>If you render on another thread</summary>
+
+During a synchronized resize, `e.window.renderingResize` is true in
+`onRender`. To have Siwin wait for your renderer, get a handle with
+`let done = e.deferResizeCompletion()`. If `done.isNil`, render as usual.
+Otherwise, send `done` and a copy of the frame data to the render thread.
+Keep the window and event on the window thread.
+
+Call `done.complete()` on the render thread after presenting the frame.
+Siwin waits up to one second after `onRender` returns. It processes no window
+events while waiting. If the wait expires, `done.complete()` returns `false`.
+
+</details>
 
 ## software-rendering window
 ```nim
