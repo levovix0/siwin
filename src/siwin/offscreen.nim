@@ -13,7 +13,9 @@ when not siwin_use_lib:
   proc newOpenglContext*(
     globals: SiwinGlobals
   ): Window =
-    when defined(android):
+    when defined(ios):
+      raise ValueError.newException("OpenGL contexts are not supported on iOS")
+    elif defined(android):
       newOpenglWindowAndroid()
     elif (defined(linux) or defined(bsd)) and not defined(android):
       if globals of SiwinGlobalsX11:

@@ -20,7 +20,7 @@ when not siwin_use_lib:
     import ./platforms/winapi/window as winapiWindow
     import ./platforms/winapi/windowOpengl as winapiWindowOpengl
 
-  elif defined(macosx):
+  elif defined(macosx) and not defined(ios):
     import ./platforms/cocoa/window as cocoaWindow
 
 
@@ -74,6 +74,8 @@ when not siwin_use_lib:
         globals = globals.SiwinGlobalsWinapi,
       )
 
+    elif defined(ios):
+      raise SiwinPlatformSupportDefect.newException("Use newMetalWindow on iOS")
     elif defined(macosx):
       newOpenglWindowCocoa(
         size, title,

@@ -12,12 +12,57 @@ Can be used as an alternative to GLFW/GLUT/windy
 
 <h2 align="center">Features</h2>
 
-* works with: OpenGL, Vulkan, Metal (on MacOS), software rendering
-* works on: Linux(X11 and Wayland), Windows, MacOS
-* handles events from: mouse, keyboard
+* works with: OpenGL, Vulkan, Metal (macOS and iOS), software rendering
+* works on: Linux(X11 and Wayland), Windows, macOS, iOS (UIKit)
+* handles events from: mouse, keyboard, touch
 * and also supports: clipboard, offscreen rendering, interactive move/resize, multithreading, etc.
 
 <h2 align="center">Examples</h2>
+
+## iOS with UIKit and Metal
+
+Compile with `--os:ios --cc:clang` and the target and SDK for the device
+or Simulator. Include `UIApplicationSceneManifest` in the app's Info.plist
+with `UIApplicationSupportsMultipleScenes` set to false. Siwin supplies
+the app delegate, scene delegate, and a view backed by a CAMetalLayer.
+
+```nim
+import siwin
+
+proc connect() =
+  let window = newMetalWindow()
+  let layer = WindowUIKit(window).nativeMetalLayer()
+  # Attach your renderer to layer here.
+  window.separateTouch = true
+  window.eventsHandler.onTouch = proc(e: TouchEvent) =
+    if e.pressed:
+      e.window.setTextInputActive(true)
+  window.eventsHandler.onTextInput = proc(e: TextInputEvent) =
+    echo e.text
+  window.eventsHandler.onKey = proc(e: KeyEvent) =
+    if e.pressed and e.key == Key.enter:
+      e.window.setTextInputActive(false)
+  window.eventsHandler.onRender = proc(e: RenderEvent) =
+    discard # Draw and present here.
+
+runUIKitApp(connect)
+```
+
+Call `runUIKitApp` once on the main thread. Create one window when the
+scene connects and return from the callback. UIKit owns the event loop,
+window size, and layer lifetime. A display link delivers `onTick` while
+the scene is active and calls `onRender` for requested redraws. Release
+renderer resources in `onClose` before the scene disconnects.
+
+Size and input positions use backing pixels. Divide by `window.uiScale`
+for points. By default the first contact drives the left mouse button.
+Set `separateTouch` to receive every contact through the touch callbacks.
+
+Hardware keys use `onKey`. Activate text input for UTF-8 commits through
+`onTextInput` and the system keyboard. Backspace and Return use `onKey`
+on either keyboard. The initial backend supports committed text and
+single-scene Metal apps. Marked-text composition, popups, clipboard
+integration, and desktop event pumping are outside this backend.
 
 ## simple window
 

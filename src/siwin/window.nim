@@ -21,13 +21,18 @@ when not siwin_use_lib:
   elif defined(windows):
     import ./platforms/winapi/window as winapiWindow
 
+  elif defined(ios):
+    import ./platforms/uikit/window as uiKitWindow
+    export uiKitWindow.runUIKitApp, uiKitWindow.WindowUIKit, uiKitWindow.nativeMetalLayer,
+      uiKitWindow.setTextInputActive
+
   elif defined(macosx):
     import ./platforms/cocoa/window as cocoaWindow
 
 
 when not siwin_use_lib:
   proc screenCount*(globals: SiwinGlobals): int32 =
-    when defined(android):
+    when defined(android) or defined(ios):
       1
 
     elif (defined(linux) or defined(bsd)) and not defined(android):
@@ -54,6 +59,7 @@ when not siwin_use_lib:
         raise SiwinPlatformSupportDefect.newException("Unsupported platform")
     
     elif defined(windows): screenWinapi(number)
+    elif defined(ios): screenUIKit(number)
     elif defined(macosx): screenCocoa(number)
 
   proc defaultScreen*(globals: SiwinGlobals): Screen =
@@ -69,6 +75,7 @@ when not siwin_use_lib:
         raise SiwinPlatformSupportDefect.newException("Unsupported platform")
     
     elif defined(windows): defaultScreenWinapi()
+    elif defined(ios): screenUIKit(0)
     elif defined(macosx): defaultScreenCocoa()
 
 
@@ -119,6 +126,8 @@ when not siwin_use_lib:
         globals = globals.SiwinGlobalsWinapi,
       )
     
+    elif defined(ios):
+      raise SiwinPlatformSupportDefect.newException("Use newMetalWindow on iOS")
     elif defined(macosx):
       newSoftwareRenderingWindowCocoa(
         size, title,
@@ -151,6 +160,8 @@ when not siwin_use_lib:
         raise SiwinPlatformSupportDefect.newException("Unsupported platform")
     elif defined(windows):
       result = newPopupWindowWinapi(parent.WindowWinapi, placement, transparent, grab)
+    elif defined(ios):
+      raise SiwinPlatformSupportDefect.newException("Popup windows are not supported on iOS")
     elif defined(macosx):
       result = newPopupWindowCocoa(parent.WindowCocoa, placement, transparent, grab)
 
