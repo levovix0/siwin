@@ -37,7 +37,10 @@ static void sendKeys(NSSet<UIPress *> *presses, BOOL down, BOOL cancelled, BOOL 
 
 - (void)layoutSubviews {
   [super layoutSubviews];
-  CGFloat scale = self.contentScaleFactor;
+  // A CAMetalLayer-backed view can start at 1x even on a Retina display.
+  CGFloat scale = self.traitCollection.displayScale;
+  if (scale <= 0) scale = self.contentScaleFactor;
+  if (self.contentScaleFactor != scale) self.contentScaleFactor = scale;
   CGSize size = self.bounds.size;
   siwinUIKitSize(lround(size.width * scale), lround(size.height * scale), scale);
 }
