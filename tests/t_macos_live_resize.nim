@@ -13,7 +13,8 @@ when defined(macosx):
     view: NSView
   ): bool {.objc: "preservesContentDuringLiveResize".}
 
-  proc CGLGetCurrentContext(): CGLContextObj {.importc, header: "<OpenGL/OpenGL.h>".}
+  const openGlFramework = "/System/Library/Frameworks/OpenGL.framework/OpenGL"
+  proc CGLGetCurrentContext(): CGLContextObj {.cdecl, importc, dynlib: openGlFramework.}
 
   var resizePresentations: int
 

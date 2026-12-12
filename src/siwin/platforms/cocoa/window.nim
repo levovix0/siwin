@@ -1,4 +1,4 @@
-import std/[atomics, importutils, tables, times, monotimes, os, unicode, uri, sequtils, strutils, strformat, math]
+import std/[atomics, dynlib, importutils, tables, times, monotimes, os, unicode, uri, sequtils, strutils, strformat, math]
 import pkg/[vmath]
 from pkg/darwin/opengl/cgltypes import CGLContextObj
 from pkg/darwin/quartz_core/calayer import CALayer
@@ -10,7 +10,6 @@ import ../any/[window, clipboards, windowUtils]
 import ./[modifierstate, extras]
 
 {.passL: "-framework Cocoa".}
-{.passL: "-framework OpenGL".}
 
 privateAccess Window
 privateAccess SiwinGlobals
@@ -48,10 +47,12 @@ proc getRectsExposedDuringLiveResize(
 ) {.objc: "getRectsExposedDuringLiveResize:count:".}
 proc setNeedsDisplayInRect(view: NSView, rect: NSRect) {.objc: "setNeedsDisplayInRect:".}
 
-proc CGLGetCurrentContext(): CGLContextObj {.importc, header: "<OpenGL/OpenGL.h>".}
-proc CGLSetCurrentContext(context: CGLContextObj): cint {.importc, header: "<OpenGL/OpenGL.h>".}
-proc CGLRetainContext(context: CGLContextObj): CGLContextObj {.importc, header: "<OpenGL/OpenGL.h>".}
-proc CGLReleaseContext(context: CGLContextObj) {.importc, header: "<OpenGL/OpenGL.h>".}
+let openGlFramework = loadLib("/System/Library/Frameworks/OpenGL.framework/OpenGL")
+siwin_loadDynlibIfExists openGlFramework:
+  proc CGLGetCurrentContext(): CGLContextObj {.raises: [].}
+  proc CGLSetCurrentContext(context: CGLContextObj): cint {.raises: [].}
+  proc CGLRetainContext(context: CGLContextObj): CGLContextObj {.raises: [].}
+  proc CGLReleaseContext(context: CGLContextObj) {.raises: [].}
 
 type
   NSVisualEffectView = ptr object of NSView
@@ -999,6 +1000,10 @@ proc initWindowCocoaOpengl*(
   fullscreen, frameless, transparent: bool,
   vsync: bool, msaa: int32,
 ) =
+  if CGLGetCurrentContext == nil or CGLSetCurrentContext == nil or
+      CGLRetainContext == nil or CGLReleaseContext == nil:
+    raise OSError.newException("OpenGL/CGL is not available")
+
   initWindowCocoa(window, size, screen, fullscreen, frameless, transparent)
   let
     pixelFormatAttribs = [
