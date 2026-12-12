@@ -15,15 +15,19 @@ extern void siwinUIKitSceneEvent(int event);
 extern void siwinUIKitFrame(void);
 extern void siwinUIKitTouch(uintptr_t key, int phase, float x, float y);
 
-extern void siwinUIKitKey(int usage, int flags, int pressed, int cancelled, int editing);
+extern void siwinUIKitKey(int usage, int keyFlags, int eventFlags,
+                          int pressed, int cancelled, int editing);
 extern void siwinUIKitText(const char *text);
 extern int siwinUIKitHasText(void);
 
-static void sendKeys(NSSet<UIPress *> *presses, BOOL down, BOOL cancelled, BOOL editing) {
+static void sendKeys(NSSet<UIPress *> *presses, UIPressesEvent *event,
+                     BOOL down, BOOL cancelled, BOOL editing) {
+  int eventFlags = event ? (int)event.modifierFlags : -1;
   for (UIPress *press in presses) {
     UIKey *key = press.key;
     if (!key) continue;
-    siwinUIKitKey((int)key.keyCode, (int)key.modifierFlags, down, cancelled, editing);
+    siwinUIKitKey((int)key.keyCode, (int)key.modifierFlags, eventFlags,
+                  down, cancelled, editing);
   }
 }
 
@@ -81,17 +85,17 @@ static void sendKeys(NSSet<UIPress *> *presses, BOOL down, BOOL cancelled, BOOL 
 - (BOOL)canBecomeFirstResponder { return YES; }
 
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-  sendKeys(presses, YES, NO, self.view.isFirstResponder);
+  sendKeys(presses, event, YES, NO, self.view.isFirstResponder);
   [super pressesBegan:presses withEvent:event];
 }
 
 - (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-  sendKeys(presses, NO, NO, self.view.isFirstResponder);
+  sendKeys(presses, event, NO, NO, self.view.isFirstResponder);
   [super pressesEnded:presses withEvent:event];
 }
 
 - (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-  sendKeys(presses, NO, YES, self.view.isFirstResponder);
+  sendKeys(presses, event, NO, YES, self.view.isFirstResponder);
   [super pressesCancelled:presses withEvent:event];
 }
 @end

@@ -42,15 +42,18 @@ proc handleTouch*(
   if id == input.mouseId:
     let changed = window.mouse.pos != pos
     window.mouse.pos = pos
-    if (changed or pressed) and events.onMouseMove != nil:
-      events.onMouseMove(
-        MouseMoveEvent(window: window, pos: pos, kind: MouseMoveKind.move)
-      )
+    # A callback may close the window and cancel every remaining contact.
     if pressed:
       window.mouse.pressed.incl(MouseButton.left)
     elif released:
       window.mouse.pressed.excl(MouseButton.left)
       input.mouseId = 0
+    if (changed or pressed) and events.onMouseMove != nil:
+      events.onMouseMove(
+        MouseMoveEvent(window: window, pos: pos, kind: MouseMoveKind.move)
+      )
+      if window.closed:
+        return
     if (pressed or released) and events.onMouseButton != nil:
       events.onMouseButton(
         MouseButtonEvent(
@@ -60,6 +63,8 @@ proc handleTouch*(
           generated: phase == cancelled,
         )
       )
+      if window.closed:
+        return
     if phase == ended and events.onClick != nil and
         dist(input.mouseStart, pos) <= 5 * window.uiScale():
       events.onClick(ClickEvent(window: window, button: MouseButton.left, pos: pos))
@@ -78,7 +83,8 @@ proc handleTouch*(
         )
     elif events.onTouch != nil:
       events.onTouch(TouchEvent(window: window, touch: touch, pressed: pressed))
-  window.redraw()
+  if window.opened:
+    window.redraw()
 
 proc cancelTouches*(input: var UIKitInput, window: Window) =
   # UIKit may suspend the scene before delivering touchesCancelled.
@@ -175,25 +181,32 @@ proc handleKey*(window: Window, key: Key, pressed: bool, generated = false) =
   window.redraw()
 
 proc handleHardwareKey*(
-    window: Window, usage, flags: int, pressed, cancelled, editing: bool
+    window: Window,
+    usage, flags: int,
+    pressed, cancelled, editing: bool,
+    eventFlags = -1,
 ) =
   let key = keyForUsage(usage)
   # UIKeyInput sends editing commands asynchronously, sometimes after key-up.
   # Keep them ordered with inserted text and deliver them only once.
   if editing and pressed and key in {Key.enter, Key.backspace}:
     return
-  var modifiers = modifiersForFlags(flags)
-  # UIKey carries the flags at key-down even when delivering a release.
-  if not pressed:
+  # UIKey keeps the modifier snapshot from key-down, even on release.
+  if pressed:
+    window.keyboard.modifiers = modifiersForFlags(flags)
+  elif eventFlags != -1:
+    window.keyboard.modifiers = modifiersForFlags(eventFlags)
+  else:
+    # UIKit permits a nil event. Keep modifiers pressed since this key went down.
     for (left, right, modifier) in [
       (Key.lshift, Key.rshift, ModifierKey.shift),
       (Key.lcontrol, Key.rcontrol, ModifierKey.control),
       (Key.lalt, Key.ralt, ModifierKey.alt),
       (Key.lsystem, Key.rsystem, ModifierKey.system),
     ]:
-      if ((window.keyboard.pressed - {key}) * {left, right}).len == 0:
-        modifiers.excl(modifier)
-  window.keyboard.modifiers = modifiers
+      if key in {left, right} and
+          ((window.keyboard.pressed - {key}) * {left, right}).len == 0:
+        window.keyboard.modifiers.excl(modifier)
   window.handleKey(key, pressed, cancelled)
 
 proc releaseKeys*(window: Window) =

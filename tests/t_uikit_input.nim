@@ -25,6 +25,41 @@ suite "UIKit touch delivery":
     check clicks == @[vec2(12, 15)]
     check window.touchScreen.touches.len == 0
 
+  test "closing during the first or last mouse move ends the tap":
+    for phase in [began, ended]:
+      let window = Window()
+      var
+        input: UIKitInput
+        closeDelivered: bool
+      if phase == ended:
+        input.handleTouch(window, 1, began, vec2(1, 1))
+      window.eventsHandler.onMouseButton = proc(e: MouseButtonEvent) =
+        check not closeDelivered
+      window.eventsHandler.onClick = proc(e: ClickEvent) =
+        fail()
+      window.eventsHandler.onMouseMove = proc(e: MouseMoveEvent) =
+        check (MouseButton.left in e.window.mouse.pressed) == (phase == began)
+        # Match WindowUIKit.close, including cancellation before onClose.
+        e.window.close()
+        input.cancelTouches(e.window)
+        closeDelivered = true
+      input.handleTouch(window, 1, phase, vec2(1, 2))
+      check closeDelivered
+      check window.mouse.pressed == {}
+
+  test "closing during mouse release suppresses the click":
+    let window = Window()
+    var input: UIKitInput
+    window.eventsHandler.onMouseButton = proc(e: MouseButtonEvent) =
+      if not e.pressed:
+        e.window.close()
+    window.eventsHandler.onClick = proc(e: ClickEvent) =
+      fail()
+    input.handleTouch(window, 1, began, vec2(1, 1))
+    input.handleTouch(window, 1, ended, vec2(1, 1))
+    check window.closed
+    check window.mouse.pressed == {}
+
   test "separate touches keep independent IDs and positions through movement and release":
     let window = Window()
     window.m_separateTouch = true
@@ -131,6 +166,31 @@ suite "UIKit keyboard delivery":
     window.commitText("\n")
     check edits == @[Key.backspace, Key.enter]
     window.handleHardwareKey(0xe1, 0x20000, true, false, false)
+    check window.keyboard.modifiers == {ModifierKey.shift}
+    window.handleHardwareKey(0xe1, 0x20000, false, false, false)
+    check window.keyboard.modifiers == {}
+
+  test "releasing a key reports the modifiers held at release":
+    let window = Window()
+    var releases: seq[set[ModifierKey]]
+    window.eventsHandler.onKey = proc(e: KeyEvent) =
+      if not e.pressed:
+        releases.add(e.modifiers)
+    window.handleHardwareKey(0x04, 0, true, false, false) # A
+    window.handleHardwareKey(0xe1, 0x20000, true, false, false) # Shift
+    window.handleHardwareKey(0x04, 0, false, false, false, eventFlags = 0x20000)
+    check window.keyboard.modifiers == {ModifierKey.shift}
+    window.handleHardwareKey(0xe1, 0x20000, false, false, false, eventFlags = 0)
+    # UIKit may report a held modifier without an individual press for it.
+    window.handleHardwareKey(0x04, 0, true, false, false)
+    window.handleHardwareKey(0x04, 0, false, false, false, eventFlags = 0x100000)
+    check releases == @[{ModifierKey.shift}, {}, {ModifierKey.system}]
+
+  test "releasing a key without a presses event preserves later modifiers":
+    let window = Window()
+    window.handleHardwareKey(0x04, 0, true, false, false)
+    window.handleHardwareKey(0xe1, 0x20000, true, false, false)
+    window.handleHardwareKey(0x04, 0, false, false, false)
     check window.keyboard.modifiers == {ModifierKey.shift}
     window.handleHardwareKey(0xe1, 0x20000, false, false, false)
     check window.keyboard.modifiers == {}

@@ -193,9 +193,13 @@ proc siwinUIKitTouch(key: uint, phase: cint, x, y: cfloat) {.cdecl, exportc.} =
   if active != nil and active.opened and active.focused:
     active.input.handleTouch(active, key, TouchPhase(phase), vec2(x, y) * active.scale)
 
-proc siwinUIKitKey(usage, flags, pressed, cancelled, editing: cint) {.cdecl, exportc.} =
+proc siwinUIKitKey(
+    usage, keyFlags, eventFlags, pressed, cancelled, editing: cint
+) {.cdecl, exportc.} =
   if active != nil and active.opened and active.focused:
-    active.handleHardwareKey(usage, flags, pressed.bool, cancelled.bool, editing.bool)
+    active.handleHardwareKey(
+      usage, keyFlags, pressed.bool, cancelled.bool, editing.bool, eventFlags
+    )
 
 proc siwinUIKitText(text: cstring) {.cdecl, exportc.} =
   if active != nil and active.opened and active.focused:
