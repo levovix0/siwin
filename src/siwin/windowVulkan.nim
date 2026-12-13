@@ -36,7 +36,9 @@ when not siwin_use_lib:
 
     class = "", # X11 window class / Wayland app ID; defaults to title
   ): Window =
-    when defined(android):
+    when defined(ios):
+      raise SiwinPlatformSupportDefect.newException("Use newMetalWindow or newOpenglWindow on iOS")
+    elif defined(android):
       # todo
       newOpenglWindowAndroid(
         size, title,

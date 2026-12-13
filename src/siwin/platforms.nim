@@ -10,7 +10,7 @@ when not siwin_use_lib:
     import ./platforms/x11/siwinGlobals as x11Globals
   when defined(windows):
     import ./platforms/winapi/window as winapiWindow
-  when defined(macosx):
+  when defined(macosx) and not defined(ios):
     import ./platforms/cocoa/window as cocoaWindow
 
 const siwin_use_wayland* {.booldefine: "siwin.wayland".} = defined(linux) or defined(bsd)
@@ -29,6 +29,7 @@ type
     winapi
     cocoa
     android
+    uikit
   
   SiwinPlatformSupportDefect* = object of Defect
   SiwinPlatformMatchError* = object of CatchableError
@@ -52,6 +53,8 @@ when not siwin_use_lib:
         # x11 is available on wayland compositors through XWayland
         if x11Globals.isX11Available():
           result.add Platform.x11
+    elif defined(ios):
+      @[Platform.uikit]
     elif defined(macosx):
       @[Platform.cocoa]
 
@@ -79,7 +82,7 @@ proc getRequiredVulkanExtensions*(platform = defaultPreferedPlatform()): seq[str
     @["VK_KHR_surface", "VK_KHR_wayland_surface"]
   of winapi:
     @["VK_KHR_surface", "VK_KHR_win32_surface"]
-  of cocoa:
+  of cocoa, uikit:
     @[]  # todo
   of android:
     @[]  # todo
@@ -96,7 +99,7 @@ proc platformToUse*(available: seq[Platform], prefered: Platform): Platform =
 
 when not siwin_use_lib:
   proc newSiwinGlobals*(preferedPlatform: Platform = defaultPreferedPlatform()): SiwinGlobals =
-    when defined(android):
+    when defined(android) or defined(ios):
       result = SiwinGlobals()
 
     elif defined(linux) or defined(bsd):
