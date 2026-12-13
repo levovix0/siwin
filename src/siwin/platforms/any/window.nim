@@ -387,7 +387,6 @@ type
     m_rendersResizeSynchronously: bool
     m_renderingResize: bool
     dispatchingRender: bool
-    acceptsResizeCompletion: bool
     resizeCompletion: ResizeCompletion
     m_minSize: IVec2
     m_maxSize: IVec2
@@ -508,8 +507,8 @@ proc deferResizeCompletion*(event: RenderEvent): ResizeCompletion =
   ## up to one second for `complete` without dispatching more window events.
   ## Each frame accepts one request. Other requests return an empty handle.
   let window = event.window
-  if window != nil and window.acceptsResizeCompletion and window.opened and
-      window.resizeCompletion.isNil:
+  if window != nil and window.dispatchingRender and window.m_renderingResize and
+      window.opened and window.resizeCompletion.isNil:
     window.resizeCompletion = newResizeCompletion()
     result = window.resizeCompletion
 
@@ -520,19 +519,15 @@ proc dispatchWindowRender*(window: Window) =
     return
   window.dispatchingRender = true
   defer: window.dispatchingRender = false
-  if not window.m_renderingResize:
-    onRender(RenderEvent(window: window))
-    return
-
-  window.acceptsResizeCompletion = true
-  var callbackReturned = false
+  var rendered = false
   try:
     onRender(RenderEvent(window: window))
-    callbackReturned = true
+    rendered = window.opened
   finally:
-    window.acceptsResizeCompletion = false
-    let completion = move window.resizeCompletion
-    completion.finishResizeCompletion(callbackReturned and window.opened)
+    if not window.resizeCompletion.isNil:
+      # Keep the slot occupied while presenting, even if the callback reenters.
+      defer: window.resizeCompletion = default(ResizeCompletion)
+      window.resizeCompletion.finishResizeCompletion(rendered)
 
 proc minSize*(window: Window): IVec2 = window.m_minSize
 proc maxSize*(window: Window): IVec2 = window.m_maxSize

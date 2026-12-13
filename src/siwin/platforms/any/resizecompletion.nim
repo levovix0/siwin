@@ -4,15 +4,13 @@ import ../../siwindefs
 when defined(gcArc) or defined(gcOrc) or defined(gcAtomicArc):
   import std/isolation
 
-const hasTimedCondition =
-  defined(windows) or (not defined(ios) and
-    (defined(macosx) or defined(linux) or defined(bsd)))
-
+# Nim's Cond has no timed wait. Keep the platform differences here so the
+# window thread can sleep until a worker replies, with a monotonic deadline.
 when defined(windows):
   proc waitCondition(
     condition: var Cond, lock: var Lock, milliseconds: uint32
   ): int32 {.importc: "SleepConditionVariableCS", stdcall, dynlib: "kernel32".}
-elif hasTimedCondition:
+elif not defined(ios) and (defined(macosx) or defined(linux) or defined(bsd)):
   import std/posix
 
   when defined(macosx):
@@ -25,6 +23,36 @@ elif hasTimedCondition:
     ): cint {.importc: "pthread_cond_timedwait", header: "<pthread.h>".}
     proc initCondition(condition: var Cond, attr: ptr Pthread_condattr): cint
       {.importc: "pthread_cond_init", header: "<pthread.h>".}
+
+proc initTimedCondition(condition: var Cond): bool =
+  when declared(initCondition):
+    var attr: Pthread_condattr
+    if pthread_condattr_init(attr.addr) != 0:
+      return false
+    defer: discard pthread_condattr_destroy(attr.addr)
+    result = pthread_condattr_setclock(attr.addr, CLOCK_MONOTONIC) == 0 and
+      initCondition(condition, attr.addr) == 0
+  elif declared(waitCondition):
+    initCond(condition)
+    result = true
+
+proc waitUntil(condition: var Cond, lock: var Lock, deadline: MonoTime): bool =
+  when defined(windows):
+    let ns = (deadline - getMonoTime()).inNanoseconds
+    result = ns <= 0 or waitCondition(condition, lock, uint32((ns + 999_999) div 1_000_000)) != 0
+  elif declared(waitCondition):
+    # macOS takes a relative timeout. Other POSIX targets use the same
+    # CLOCK_MONOTONIC timestamp as getMonoTime().
+    when defined(macosx):
+      let ns = (deadline - getMonoTime()).inNanoseconds
+      if ns <= 0: return true
+    else:
+      let ns = deadline.ticks
+    var timeout: Timespec
+    timeout.tv_sec = typeof(timeout.tv_sec)(ns div 1_000_000_000)
+    timeout.tv_nsec = clong(ns mod 1_000_000_000)
+    let status = waitCondition(condition, lock, timeout.addr)
+    result = status == 0 or status == ETIMEDOUT
 
 type
   ResizePresentProc*[T] = proc(payload: var T) {.nimcall.}
@@ -41,24 +69,18 @@ type
   ResizeCompletionState = object
     owners: Atomic[int]
     lock: Lock
-    when hasTimedCondition:
-      changed: Cond
-      timedWait: bool
-    ready, finished: bool
+    changed: Cond
+    timedWait: bool
+    pending: bool
     presentation: ResizePresentation
 
   ResizeCompletion* = object
-    ## A copyable handle to finish one resize frame from a render thread.
+    ## Each frame gets its own handle. A late reply cannot complete another resize.
     state: ptr ResizeCompletionState
 
 proc `=destroy`*(presentation: ResizePresentation) {.siwin_destructor.} =
   if presentation.release != nil:
     presentation.release(presentation.payload)
-
-proc `=wasMoved`*(presentation: var ResizePresentation) =
-  presentation.payload = nil
-  presentation.present = nil
-  presentation.release = nil
 
 proc `=copy`*(dest: var ResizePresentation, source: ResizePresentation) {.error.}
 proc `=dup`*(presentation: ResizePresentation): ResizePresentation {.error.}
@@ -74,24 +96,16 @@ proc `=destroy`(completion: ResizeCompletion) {.siwin_destructor.} =
   let state = completion.state
   if state != nil and state.owners.fetchSub(1, moAcquireRelease) == 1:
     `=destroy`(state.presentation)
-    when hasTimedCondition:
+    if state.timedWait:
       deinitCond(state.changed)
     deinitLock(state.lock)
     deallocShared(state)
-
-proc `=wasMoved`(completion: var ResizeCompletion) =
-  completion.state = nil
 
 proc `=copy`(dest: var ResizeCompletion, source: ResizeCompletion) =
   if source.state != nil:
     discard source.state.owners.fetchAdd(1, moRelaxed)
   `=destroy`(dest)
   dest.state = source.state
-
-proc `=dup`(completion: ResizeCompletion): ResizeCompletion =
-  if completion.state != nil:
-    discard completion.state.owners.fetchAdd(1, moRelaxed)
-    result.state = completion.state
 
 proc newResizePresentation*(
     payload: pointer, present: RawResizePresentProc, release: ResizeReleaseProc = nil,
@@ -126,21 +140,12 @@ when defined(gcArc) or defined(gcOrc) or defined(gcAtomicArc):
     newResizePresentation(payload, presentValue, releaseValue)
 
 proc newResizeCompletion*(): ResizeCompletion =
-  result.state = cast[ptr ResizeCompletionState](allocShared0(sizeof(ResizeCompletionState)))
-  result.state.owners.store(1, moRelaxed)
-  initLock(result.state.lock)
-  when hasTimedCondition:
-    when defined(windows) or defined(macosx):
-      initCond(result.state.changed)
-      result.state.timedWait = true
-    else:
-      var attr: Pthread_condattr
-      if pthread_condattr_init(attr.addr) == 0:
-        result.state.timedWait = pthread_condattr_setclock(attr.addr, CLOCK_MONOTONIC) == 0 and
-          initCondition(result.state.changed, attr.addr) == 0
-        discard pthread_condattr_destroy(attr.addr)
-      if not result.state.timedWait:
-        initCond(result.state.changed)
+  let state = cast[ptr ResizeCompletionState](allocShared0(sizeof(ResizeCompletionState)))
+  state.owners.store(1, moRelaxed)
+  state.pending = true
+  initLock(state.lock)
+  state.timedWait = initTimedCondition(state.changed)
+  result.state = state
 
 func isNil*(completion: ResizeCompletion): bool =
   ## Whether Siwin did not grant a completion for this render.
@@ -158,38 +163,13 @@ proc complete*(
   if state == nil:
     return false
   withLock state.lock:
-    if state.ready or state.finished:
+    if not state.pending:
       return false
     state.presentation = move presentation
-    state.ready = true
-    when hasTimedCondition:
-      if state.timedWait:
-        signal(state.changed)
-    result = true
-
-proc waitForChange(state: ptr ResizeCompletionState, timeout: Duration) =
-  when hasTimedCondition:
+    state.pending = false
     if state.timedWait:
-      when defined(windows):
-        let milliseconds = ((timeout.inNanoseconds + 999_999) div 1_000_000).uint32
-        if waitCondition(state.changed, state.lock, milliseconds) != 0:
-          return
-      else:
-        var time: Timespec
-        let clockReady =
-          when defined(macosx): true
-          else: clock_gettime(CLOCK_MONOTONIC, time) == 0
-        if clockReady:
-          let nanoseconds = time.tv_nsec.int64 + timeout.inNanoseconds
-          time.tv_sec = typeof(time.tv_sec)(time.tv_sec.int64 + nanoseconds div 1_000_000_000)
-          time.tv_nsec = clong(nanoseconds mod 1_000_000_000)
-          let status = waitCondition(state.changed, state.lock, time.addr)
-          if status == 0 or status == ETIMEDOUT:
-            return
-
-  release(state.lock)
-  sleep(1)
-  acquire(state.lock)
+      signal(state.changed)
+    result = true
 
 proc finishResizeCompletion*(completion: ResizeCompletion, waitForFrame: bool) =
   let state = completion.state
@@ -198,12 +178,12 @@ proc finishResizeCompletion*(completion: ResizeCompletion, waitForFrame: bool) =
   let deadline = getMonoTime() + initDuration(seconds = 1)
   var presentation: ResizePresentation
   withLock state.lock:
-    while waitForFrame and not state.ready:
-      let remaining = deadline - getMonoTime()
-      if remaining <= DurationZero:
-        break
-      state.waitForChange(remaining)
-    state.finished = true
+    while waitForFrame and state.pending and getMonoTime() < deadline:
+      if not state.timedWait or not waitUntil(state.changed, state.lock, deadline):
+        release(state.lock)
+        sleep(1)
+        acquire(state.lock)
+    state.pending = false
     presentation = move state.presentation
   if waitForFrame and presentation.present != nil:
     presentation.present(presentation.payload)

@@ -84,6 +84,7 @@ block closedWindow:
   doAssert not completion.complete()
 
 block timeout:
+  presentedOn.store(0)
   let window = Window(m_renderingResize: true)
   var completion: ResizeCompletion
   window.eventsHandler.onRender = proc(event: RenderEvent) =
@@ -92,9 +93,15 @@ block timeout:
   let start = getMonoTime()
   window.dispatchWindowRender()
   doAssert getMonoTime() - start >= initDuration(seconds = 1)
+  # A reply for the expired frame must not satisfy the next resize.
   released.store(0)
-  doAssert not completion.complete(newPresentation())
+  window.eventsHandler.onRender = proc(event: RenderEvent) =
+    let next = event.deferResizeCompletion()
+    doAssert not completion.complete(newPresentation())
+    doAssert next.complete()
+  window.dispatchWindowRender()
   doAssert released.load() == 1
+  doAssert presentedOn.load() == 0
 
 when defined(gcArc) or defined(gcOrc) or defined(gcAtomicArc):
   import std/isolation
