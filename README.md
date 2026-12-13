@@ -12,75 +12,24 @@ Can be used as an alternative to GLFW/GLUT/windy
 
 <h2 align="center">Features</h2>
 
-* works with: OpenGL, Vulkan, Metal (macOS and iOS), software rendering
+* works with: OpenGL, OpenGL ES, Vulkan, Metal (macOS and iOS), software rendering
 * works on: Linux(X11 and Wayland), Windows, macOS, iOS (UIKit)
 * handles events from: mouse, keyboard, touch
 * and also supports: clipboard, offscreen rendering, interactive move/resize, multithreading, etc.
 
 <h2 align="center">Examples</h2>
 
-## iOS with UIKit and Metal
-
-Compile with `--os:ios --cc:clang` and the target and SDK for the device
-or Simulator. Include `UIApplicationSceneManifest` in the app's Info.plist
-with `UIApplicationSupportsMultipleScenes` set to false. Siwin supplies
-the app delegate, scene delegate, and a view backed by a CAMetalLayer.
-
-```nim
-import siwin
-
-proc connect() =
-  let window = newMetalWindow()
-  let layer = WindowUIKit(window).nativeMetalLayer()
-  # Attach your renderer to layer here.
-  window.separateTouch = true
-  window.eventsHandler.onTouch = proc(e: TouchEvent) =
-    if e.pressed:
-      e.window.setTextInputActive(true)
-  window.eventsHandler.onTextInput = proc(e: TextInputEvent) =
-    echo e.text
-  window.eventsHandler.onKey = proc(e: KeyEvent) =
-    if e.pressed and e.key == Key.enter:
-      e.window.setTextInputActive(false)
-  window.eventsHandler.onRender = proc(e: RenderEvent) =
-    discard # Draw and present here.
-
-runUIKitApp(connect)
-```
-
-Call `runUIKitApp` once on the main thread. Create one window when the
-scene connects and return from the callback. UIKit owns the event loop,
-window size, and layer lifetime. A display link delivers `onTick` while
-the scene is active and calls `onRender` for requested redraws. Release
-renderer resources in `onClose` before the scene disconnects.
-
-Pass an optional second callback to `runUIKitApp(connect, onSceneEvent)` to
-receive `UIKitSceneEvent` transitions on the main thread. A temporary
-interruption can deliver `willResignActive` and `didBecomeActive` without
-backgrounding. Save state promptly in `didEnterBackground`, since iOS can
-suspend the app afterward. Restore resources in `willEnterForeground`.
-The display link pauses before `willResignActive` and resumes after
-`didBecomeActive`.
-
-Size and input positions use backing pixels. Divide by `window.uiScale`
-for points. By default the first contact drives the left mouse button.
-Set `separateTouch` to receive every contact through the touch callbacks.
-
-Hardware keys use `onKey`. Activate text input for UTF-8 commits through
-`onTextInput` and the system keyboard. Backspace and Return use `onKey`
-on either keyboard. The initial backend supports committed text and
-single-scene Metal apps. Marked-text composition, popups, clipboard
-integration, and desktop event pumping are outside this backend.
-
 ## simple window
 
-Create a window with continous event polling:
+Create a window with continuous event polling. For iOS build flags, see
+[iOS with UIKit](#ios-with-uikit).
 
 ```nim
 import siwin, opengl
 
 let window = newOpenglWindow()
-opengl.loadExtensions()  # load opengl functions
+when declared(opengl.loadExtensions):
+  opengl.loadExtensions()
 
 window.eventsHandler.onRender = proc(e: RenderEvent) =
   glClearColor(0.1, 0.1, 0.1, 1)
@@ -88,6 +37,10 @@ window.eventsHandler.onRender = proc(e: RenderEvent) =
 
 run window
 ```
+
+`window.size` and pointer positions use the window's backing pixels.
+For layout in logical units, divide by `window.uiScale`. On a 3× display,
+a point 10 units from the left edge maps to pixel 30.
 
 ## event loop window
 
@@ -268,6 +221,92 @@ run siwinGlobals.newSoftwareRenderingWindow(title="pixie example"), WindowEvents
       close e.window
 )
 ```
+
+## iOS with UIKit
+
+Build with `--os:ios --cc:clang` and the target and SDK for the device
+or Simulator. Use a single scene in the app's [Info.plist](tests/ios/Info.plist)
+by setting `UIApplicationSupportsMultipleScenes` to false inside
+`UIApplicationSceneManifest`.
+
+### Using run or step
+
+For a program like the [simple window](#simple-window) above, add
+`--noMain -d:siwinUIKitStep` to the iOS build. Siwin supplies the entry
+point. Leave Nim's default `--threads:on` enabled for its thread-local
+runtime state. Use `run(window)` or the usual loop without importing UIKit.
+
+```nim
+window.firstStep()
+while window.opened:
+  window.step()
+```
+
+UIKit runs on the main thread. Your program and its event handlers run on
+one application thread. Each `step()` handles pending callbacks and waits
+for the next display frame or window close. UIKit waits for the application
+to yield, so keep work between steps short.
+
+`newOpenglWindow()` creates an OpenGL ES 3 context with an ES 2 fallback.
+Use ES-compatible shaders and drawing calls. Desktop-only calls such as
+`glBegin` are unavailable. Siwin binds the window framebuffer before
+`onRender` and presents it afterward. The display link controls frame pacing.
+`newOpenglContext()` also supports offscreen work with your own framebuffer.
+
+### Using UIKit callbacks
+
+To run on the main thread (including with `--threads:off`), omit both
+step build flags and import `siwin/platforms/uikit`. Call `runUIKitApp` once.
+In the connection callback, create one Metal or OpenGL ES window, install
+handlers, then return to UIKit.
+The display link calls `onTick` while active and `onRender` for requested
+redraws. Release renderer resources in `onClose` while the layer is valid.
+
+```nim
+import siwin
+import siwin/platforms/uikit
+
+proc connect() =
+  let window = newMetalWindow()
+  let layer = WindowUIKit(window).nativeMetalLayer()
+  # Attach your renderer to layer here.
+  window.separateTouch = true
+  window.eventsHandler.onTouch = proc(e: TouchEvent) =
+    if e.pressed:
+      e.window.setTextInputActive(true)
+  window.eventsHandler.onTextInput = proc(e: TextInputEvent) =
+    echo e.text
+  window.eventsHandler.onKey = proc(e: KeyEvent) =
+    if e.pressed and e.key == Key.enter:
+      e.window.setTextInputActive(false)
+  window.eventsHandler.onRender = proc(e: RenderEvent) =
+    discard # Draw and present here.
+
+runUIKitApp(connect)
+```
+
+The optional second callback in `runUIKitApp(connect, onSceneEvent)` receives
+`UIKitSceneEvent` values. Save state in `didEnterBackground` and restore
+resources in `willEnterForeground`. The display link pauses before
+`willResignActive` and resumes after `didBecomeActive`. A temporary
+interruption can deliver just those two events.
+
+### Touch, keyboard and clipboard
+
+By default, the first finger to touch the screen moves the mouse and
+presses the left mouse button. Lifting it releases the button. Additional
+fingers generate touch events. Set `window.separateTouch = true` to receive
+touch events for every finger.
+
+Hardware keys use `onKey`. Call `window.setTextInputActive(true)` to show
+the system keyboard. `onTextInput` receives the final UTF-8 text to insert,
+including words confirmed in an input method. It does not report the
+unfinished text a user edits while choosing a candidate. Backspace and
+Return use `onKey` on either keyboard.
+
+Use `window.clipboard.text` to copy and paste plain text. File lists,
+popups and the global `pollEvents` and `waitEvents` APIs are unavailable
+on iOS.
 
 <h2 align="center">popup windows</h2>
 

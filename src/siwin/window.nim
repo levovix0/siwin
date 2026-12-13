@@ -23,8 +23,6 @@ when not siwin_use_lib:
 
   elif defined(ios):
     import ./platforms/uikit/window as uiKitWindow
-    export uiKitWindow.runUIKitApp, uiKitWindow.WindowUIKit, uiKitWindow.nativeMetalLayer,
-      uiKitWindow.setTextInputActive, uiKitWindow.UIKitSceneEvent
 
   elif defined(macosx):
     import ./platforms/cocoa/window as cocoaWindow
@@ -127,7 +125,7 @@ when not siwin_use_lib:
       )
     
     elif defined(ios):
-      raise SiwinPlatformSupportDefect.newException("Use newMetalWindow on iOS")
+      raise SiwinPlatformSupportDefect.newException("Use newMetalWindow or newOpenglWindow on iOS")
     elif defined(macosx):
       newSoftwareRenderingWindowCocoa(
         size, title,
