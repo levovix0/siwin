@@ -34,6 +34,26 @@ type
     ## A narrow, copyable capability for waking an event loop from another thread.
     state: EventLoopWakeState
 
+  FrameStage = enum
+    frameOpen = 0    ## created with the render event, not delayed yet
+    frameDelayed = 1 ## handed to a render thread through `delay`
+    frameReady = 2   ## rendered, waiting for the presentation gate
+    frameDropped = 3 ## cancelled or superseded; terminal
+
+  FrameStateObj = object
+    ## Shared frame state. Outlives the window slot until every holder
+    ## (window slot, render thread) releases it.
+    owners: Atomic[int]
+    stage: Atomic[FrameStage]
+    stampSize: IVec2
+    wakeState: EventLoopWakeState
+
+  Frame* = object
+    ## Token for one frame. siwin creates it with every render event and
+    ## passes it to `onRender`. A render thread receives it through `delay`
+    ## and completes it with `finish` or `cancel`.
+    state: ptr FrameStateObj
+
   EventLoopUnsupportedDefect* = object of Defect
     ## Raised on platforms whose global event loop is not implemented yet.
 
@@ -223,6 +243,7 @@ type
     ## the user asked to close this window (window-manager close button, alt+f4)
   CloseEvent* = object of AnyWindowEvent
   RenderEvent* = object of AnyWindowEvent
+    frame*: Frame
 
   TickEvent* = object of AnyWindowEvent
     deltaTime*: Duration
@@ -353,8 +374,9 @@ type
     eventsHandler*: WindowEventsHandler
 
     clicking: set[MouseButton]
-    
+
     redrawRequested: bool
+    m_frame: Frame
 
     lastTickTime: MonoTime
 
@@ -416,6 +438,57 @@ proc `=copy`(dest: var EventLoopWaker, source: EventLoopWaker) =
   retainEventLoopWakeState(source.state)
   `=destroy`(dest)
   dest.state = source.state
+
+proc retainFrameState(state: ptr FrameStateObj) {.inline.} =
+  if state != nil:
+    discard state.owners.fetchAdd(1, moRelaxed)
+
+proc releaseFrameState(state: ptr FrameStateObj) {.inline.} =
+  if state != nil and state.owners.fetchSub(1, moAcquireRelease) == 1:
+    releaseEventLoopWakeState(state.wakeState)
+    deallocShared(state)
+
+proc wakeFrameState(state: EventLoopWakeState) {.inline.} =
+  if state != nil and state.alive.load():
+    if not state.pending.exchange(true):
+      if state.wakeProc != nil:
+        state.wakeProc(state.backendData)
+
+proc `=destroy`(frame: Frame) =
+  releaseFrameState(frame.state)
+
+proc `=wasMoved`(frame: var Frame) =
+  frame.state = nil
+
+proc `=dup`(frame: Frame): Frame =
+  retainFrameState(frame.state)
+  result.state = frame.state
+
+proc `=copy`(dest: var Frame, source: Frame) =
+  retainFrameState(source.state)
+  `=destroy`(dest)
+  dest.state = source.state
+
+when compileOption("mm", "refc"):
+  proc `=deepCopy`(state: ptr FrameStateObj): ptr FrameStateObj =
+    # Refc's thread argument copy traverses fields without using `=copy`.
+    if state != nil:
+      discard state.owners.fetchAdd(1, moRelaxed)
+    state
+
+proc dropFrameState(state: ptr FrameStateObj): bool {.inline.} =
+  ## Retire a frame from a live stage (open or delayed). Returns whether the
+  ## frame was live. Ready frames keep their stage until the gate consumes
+  ## them, so a late `finish` after presentation is still a no-op.
+  if state == nil:
+    return false
+  var expected = frameOpen
+  if state.stage.compareExchange(expected, frameDropped, moAcquireRelease, moAcquireRelease):
+    return true
+  expected = frameDelayed
+  if state.stage.compareExchange(expected, frameDropped, moAcquireRelease, moAcquireRelease):
+    return true
+  false
 
 proc `=destroy`(globals: SiwinGlobalsObj) {.siwin_destructor.} =
   if globals.eventLoopState != nil:
@@ -517,6 +590,83 @@ method uiScale*(window: Window): float32 {.base.} = 1'f32
 
 method redraw*(window: Window) {.base.} = window.redrawRequested = true
   ## request render
+
+method frameWaker*(window: Window): EventLoopWaker {.base.} = discard
+  ## Backend hook: the waker finished frames use to announce completion.
+
+proc newRenderEvent*(window: Window): RenderEvent =
+  ## Backend hook: the render event for this step, with a fresh frame stamped
+  ## with the current window size. Any frame left over from an earlier render
+  ## is dropped: only the newest frame may reach the screen.
+  discard dropFrameState(window.m_frame.state)
+  releaseFrameState(window.m_frame.state)
+  window.m_frame.state = nil
+
+  let state = cast[ptr FrameStateObj](allocShared0(sizeof(FrameStateObj)))
+  state.owners.store(0, moRelaxed)
+  state.stampSize = window.m_size
+  let waker = window.frameWaker()
+  retainEventLoopWakeState(waker.state)
+  state.wakeState = waker.state
+
+  # One reference for the window slot, one for the event handed to onRender.
+  retainFrameState(state)
+  window.m_frame.state = state
+  retainFrameState(state)
+  result.window = window
+  result.frame.state = state
+
+proc sealRenderFrame*(window: Window) =
+  ## Backend hook: called right after `onRender` returns. A frame that was
+  ## not delayed counts as rendered and may present at once.
+  var expected = frameOpen
+  discard window.m_frame.state.stage.compareExchange(
+    expected, frameReady, moAcquireRelease, moAcquireRelease)
+
+proc takeReadyRenderFrame*(window: Window): bool =
+  ## Backend hook: call after events are drained and before presenting.
+  ## Returns true when the surface must present now: the frame is rendered
+  ## and its size still matches the window. Frames still being rendered keep
+  ## their slot; cancelled and stale frames are retired here.
+  let state = window.m_frame.state
+  if state == nil:
+    return false
+  case state.stage.load(moAcquire)
+  of frameReady:
+    let fresh = state.stampSize == window.m_size
+    releaseFrameState(state)
+    window.m_frame.state = nil
+    result = fresh
+  of frameDropped:
+    releaseFrameState(state)
+    window.m_frame.state = nil
+  else:
+    discard
+
+proc delay*(frame: Frame) =
+  ## Hand the frame to a render thread.
+  ## Call it from `onRender` before the callback returns.
+  ## (a frame that is not delayed, presents when `onRender` returns)
+  if frame.state == nil: return
+  var expected = frameOpen
+  discard frame.state.stage.compareExchange(expected, frameDelayed, moAcquireRelease, moAcquireRelease)
+
+proc finish*(frame: Frame) {.gcsafe, raises: [].} =
+  ## Mark a delayed frame as rendered from the render thread.
+  ## siwin presents it at the next safe point if its size still matches the window, and discards it otherwise.
+  if frame.state == nil: return
+  var expected = frameDelayed
+  if frame.state.stage.compareExchange(expected, frameReady, moAcquireRelease, moAcquireRelease):
+    wakeFrameState(frame.state.wakeState)
+
+proc cancel*(frame: Frame) {.gcsafe, raises: [].} =
+  ## Discard the frame from the render thread: it will never be presented.
+  ## Call it when rendering cannot or will not produce a frame, for example when the device is lost.
+  if frame.state == nil: return
+  var expected = frameOpen
+  if frame.state.stage.compareExchange(expected, frameDropped, moAcquireRelease, moAcquireRelease): return
+  expected = frameDelayed
+  discard frame.state.stage.compareExchange(expected, frameDropped, moAcquireRelease, moAcquireRelease)
 
 method `frameless=`*(window: Window, v: bool) {.base.} = discard
 

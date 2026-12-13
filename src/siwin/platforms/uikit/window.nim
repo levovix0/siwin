@@ -174,13 +174,15 @@ method serviceWindow(window: WindowUIKit) =
   window.lastTickTime = now
   if window.eventsHandler.onTick != nil:
     window.eventsHandler.onTick(TickEvent(window: window, deltaTime: delta))
-  if window.opened and window.redrawRequested:
+  if window.opened and window.redrawRequested and window.eventsHandler.onRender != nil:
     window.redrawRequested = false
-    if window.eventsHandler.onRender != nil:
-      window.makeCurrent()
-      window.eventsHandler.onRender(RenderEvent(window: window))
-      if window.opened and window.gl.initialized and not window.gl.present():
-        window.redraw()
+    window.makeCurrent()
+    window.eventsHandler.onRender(window.newRenderEvent())
+    window.sealRenderFrame()
+
+  if window.opened and window.eventsHandler.onRender != nil and window.takeReadyRenderFrame():
+    if window.gl.initialized and not window.gl.present():
+      window.redraw()
 
 method step(window: WindowUIKit) =
   if window.closed or window != active:

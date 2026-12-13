@@ -2270,6 +2270,8 @@ method firstStep*(window: WindowCocoa, makeVisible = true) =
   window.lastTickTime = getMonoTime()
 
 
+proc presentCocoaSurface*(window: WindowCocoa)
+
 method serviceWindow*(window: WindowCocoa) =
   window.refreshModifiers()
 
@@ -2287,12 +2289,24 @@ method serviceWindow*(window: WindowCocoa) =
       window.WindowCocoaSoftwareRendering.softwarePresentEnabled
     if presentSoftware:
       window.WindowCocoaSoftwareRendering.resizeSoftwarePixelBuffer(window.m_size)
-    window.eventsHandler.pushEvent onRender, RenderEvent(window: window)
-    
-    if presentSoftware:
-      window.WindowCocoaSoftwareRendering.presentSoftwarePixelBuffer()
-    elif window of WindowCocoaOpengl and window.WindowCocoaOpengl.openglPresentEnabled:
-      window.WindowCocoaOpengl.swapBuffers()
+    window.eventsHandler.pushEvent onRender, window.newRenderEvent()
+    window.sealRenderFrame()
+
+    if window.takeReadyRenderFrame():
+      window.presentCocoaSurface()
+  elif window.takeReadyRenderFrame():
+    window.presentCocoaSurface()
+
+proc presentCocoaSurface*(window: WindowCocoa) =
+  ## Puts the rendered surface on screen.
+  if window of WindowCocoaSoftwareRendering and
+      window.WindowCocoaSoftwareRendering.softwarePresentEnabled:
+    window.WindowCocoaSoftwareRendering.presentSoftwarePixelBuffer()
+  elif window of WindowCocoaOpengl and window.WindowCocoaOpengl.openglPresentEnabled:
+    window.WindowCocoaOpengl.swapBuffers()
+
+method frameWaker*(window: WindowCocoa): EventLoopWaker =
+  eventLoopWaker(legacyGlobals())
 
 method serviceWindow*(window: WindowCocoaOpengl) =
   if window.openglPresentEnabled:

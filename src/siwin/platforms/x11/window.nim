@@ -1674,18 +1674,24 @@ method serviceWindow*(window: WindowX11) =
 
   if window.redrawRequested:
     window.redrawRequested = false
-    window.eventsHandler.onRender.pushEvent RenderEvent(window: window)
+    window.eventsHandler.onRender.pushEvent window.newRenderEvent()
+    window.sealRenderFrame()
 
+  if window.takeReadyRenderFrame():
     window.beginSwapBuffers()
+    window.endSwapBuffers()
 
+    # Acknowledge the WM sync request only after the new buffer is queued,
+    # so the compositor cannot update from a frame that is still presenting.
     if window.syncState == SyncState.syncAndConfigureRecieved:
       if XSyncSetCounter != nil:
         discard window.globals.display.XSyncSetCounter(window.xSyncCounter, window.lastSync)
       window.syncState = SyncState.none
 
-    window.endSwapBuffers()
-
     discard XFlush window.globals.display
+
+method frameWaker*(window: WindowX11): EventLoopWaker =
+  eventLoopWaker(window.globals)
 
 
 method step*(window: WindowX11) =

@@ -634,15 +634,22 @@ method `content=`*(clipboard: ClipboardWinapi, content: ClipboardConvertableCont
   CloseClipboard()
 
 
-method displayImpl(window: WindowWinapi) {.base.} =
-  window.eventsHandler.pushEvent onRender, RenderEvent(window: window)
+method renderImpl*(window: WindowWinapi) {.base.} =
+  window.eventsHandler.pushEvent onRender, window.newRenderEvent()
 
+method presentImpl*(window: WindowWinapi) {.base.} =
   if window of WindowWinapiSoftwareRendering and
       window.WindowWinapiSoftwareRendering.softwarePresentEnabled:
     BitBlt(
       window.hdc, 0, 0, window.m_size.x, window.m_size.y,
       window.WindowWinapiSoftwareRendering.buffer.hdc, 0, 0, SrcCopy
     )
+
+method displayImpl(window: WindowWinapi) {.base.} =
+  window.renderImpl()
+  window.sealRenderFrame()
+  if window.takeReadyRenderFrame():
+    window.presentImpl()
 
 
 method firstStep*(window: WindowWinapi, makeVisible = true) =
@@ -753,6 +760,11 @@ method serviceWindow*(window: WindowWinapi) =
     window.redrawRequested = false
     if window.m_size.x > 0 and window.m_size.y > 0:
       window.displayImpl()
+  elif window.takeReadyRenderFrame():
+    window.presentImpl()
+
+method frameWaker*(window: WindowWinapi): EventLoopWaker =
+  eventLoopWaker(window.globals)
 
 method step*(window: WindowWinapi) =
   let globals = if window.globals == nil: getLegacyGlobals() else: window.globals

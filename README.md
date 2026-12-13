@@ -441,6 +441,57 @@ window.serviceWindow()
 
 See [text_input.nim](examples/text_input.nim) for a complete loop that combines native input, cursor blinking, and scroll-decay deadlines.
 
+<h2 align="center">rendering on a separate thread</h2>
+
+By default `onRender` draws the frame and siwin presents the surface as soon as the callback returns.
+If you are using a render thread, call `delay` before returning from onRender.
+Call `finish` when the frame is ready to be presented or `cancel` when frame should not or could not be drawn.
+
+```nim
+import siwin, vmath, std/[locks, options]
+
+type
+  RenderJob = object
+    frame: Frame
+    size: IVec2
+  
+  RenderQueue = ref object
+    lock: Lock
+    cond: Cond
+    nextJob: Option[RenderJob]
+
+
+proc renderThread(q: RenderQueue) {.thread.} =
+  while true:
+    var job: RenderJob
+    withLock(q.lock):
+      while q.nextJob.isNone:
+        wait(q.cond, q.lock)
+      job = get q.nextJob
+      q.nextJob = none RenderJob
+    # ... draw the frame ...
+    finish job.frame  # notify the event thread that frame is drawn
+
+let globals = newSiwinGlobals()
+let window = globals.newSoftwareRenderingWindow()
+
+var queue = RenderQueue()
+queue.lock.initLock()
+queue.cond.initCond()
+
+var renderer: Thread[RenderQueue]
+createThread(renderer, renderThread, queue)
+
+window.eventsHandler.onRender = proc(e: RenderEvent) =
+  # Freeze everything the renderer needs for this frame, then hand it over.
+  withLock(queue.lock):
+    queue.nextJob = some RenderJob(frame: e.frame, size: e.window.size)
+    signal(queue.cond)
+  delay e.frame  # finish onRender without drawing the frame
+
+globals.runEventDriven(window)
+```
+
 <h2 align="center">running multiple windows</h2>
 
 ```nim

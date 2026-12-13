@@ -2448,12 +2448,18 @@ method serviceWindow*(window: WindowWayland) =
     window.redrawRequested = false
 
     if window.m_visible:
-      if window.opened: window.eventsHandler.onRender.pushEvent RenderEvent(window: window)
+      if window.opened:
+        window.eventsHandler.onRender.pushEvent window.newRenderEvent()
       closeIfNeeded()
+      window.sealRenderFrame()
 
-      window.swapBuffers()
+  if window.m_visible and window.takeReadyRenderFrame():
+    window.swapBuffers()
 
-      discard wl_display_flush window.globals.display.raw
+    discard wl_display_flush window.globals.display.raw
+
+method frameWaker*(window: WindowWayland): EventLoopWaker =
+  eventLoopWaker(window.globals)
 
 
 method step*(window: WindowWayland) =
