@@ -9,6 +9,7 @@ when defined(siwinUIKitStep):
   when not compileOption("threads"):
     {.error: "siwinUIKitStep needs --threads:on for thread-local Nim runtime state".}
   import std/posix
+  from ../any/window import Window, closed
   import ./bindings
 
   type
@@ -21,8 +22,7 @@ when defined(siwinUIKitStep):
     ui, app: Turn
     cmdCount {.exportc.}: cint
     cmdLine {.exportc.}: cstringArray
-    pool: NSAutoreleasePool
-    stopped: bool
+    pool = NSAutoreleasePool.alloc().init()
 
   proc NimMain() {.cdecl, importc.}
   proc exit(code: cint) {.cdecl, importc, header: "<stdlib.h>", noreturn.}
@@ -32,12 +32,7 @@ when defined(siwinUIKitStep):
     s: pointer, timeout: uint64
   ): clong {.cdecl, importc, discardable.}
 
-  proc stopStepping*() =
-    # Closing inside an event (especially disconnect) can stop the display
-    # link before it delivers another frame to wake step().
-    stopped = true
-
-  proc waitForTurn(own, peer: var Turn, untilFrame = false) =
+  proc waitForTurn(own, peer: var Turn, window: Window = nil) =
     while true:
       dispatch_semaphore_wait(own.ready, high(uint64))
       let task = own.task
@@ -45,34 +40,34 @@ when defined(siwinUIKitStep):
         return
       own.task = nil
       task[]()
-      if untilFrame and stopped:
+      # A callback can close the window and stop the display link, so step
+      # cannot always wait for another frame.
+      if window != nil and window.closed:
         return
       dispatch_semaphore_signal(peer.ready)
 
-  proc transfer(own, peer: var Turn, task: ptr Task = nil, untilFrame = false) =
+  proc transfer(own, peer: var Turn, task: ptr Task = nil, window: Window = nil) =
     # The caller stays blocked until its borrowed task has returned. A nil
     # task returns control to the other loop (scene connection or next frame).
     peer.task = task
     dispatch_semaphore_signal(peer.ready)
-    waitForTurn(own, peer, untilFrame)
+    waitForTurn(own, peer, window)
 
-  proc onUIKit*(task: Task) =
+  proc onUIKit(task: Task) =
     transfer(app, ui, addr task)
 
-  proc onApplication*(task: Task) =
+  proc onApplication(task: Task) =
     transfer(ui, app, addr task)
 
   proc resumeApplication*() =
     transfer(ui, app)
 
-  proc yieldToUIKit*() =
+  proc yieldToUIKit*(window: Window = nil) =
     pool.drain()
     pool = NSAutoreleasePool.alloc().init()
-    stopped = false
-    transfer(app, ui, untilFrame = true)
+    transfer(app, ui, window = window)
 
   proc runProgram(data: pointer): pointer {.noconv.} =
-    pool = NSAutoreleasePool.alloc().init()
     NimMain()
     pool.drain()
     exit(programResult.cint)

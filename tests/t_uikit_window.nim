@@ -56,6 +56,13 @@ when defined(ios):
     doAssert glGetString(GL_VERSION) != nil
     offscreen.close()
     window.makeCurrent()
+    var focused = false
+    window.eventsHandler.onStateBoolChanged = proc(e: StateBoolChangedEvent) =
+      doAssert pthread_equal(pthread_self(), appThread) != 0
+      if e.kind == StateBoolChangedEventKind.focus and e.value:
+        focused = true
+        doAssertRaises ValueError:
+          e.window.step()
     window.eventsHandler.onRender = proc(e: RenderEvent) =
       doAssert pthread_equal(pthread_self(), appThread) != 0
       inc renders
@@ -70,6 +77,7 @@ when defined(ios):
     window.firstStep()
     while window.opened:
       window.step()
+    doAssert focused
     window.verify()
   else:
     import siwin/platforms/uikit

@@ -21,6 +21,8 @@ type
     gl: EaglSurface
     scale: float32
     input: UIKitInput
+    when defined(siwinUIKitStep):
+      inStep: bool
 
   ScreenUIKit = ref object of Screen
 
@@ -64,15 +66,12 @@ method height(screen: ScreenUIKit): int32 =
   sceneSize.y
 
 proc installView(viewClass: ObjcClass, transparent: bool): UIView =
-  let controller = cast[UIViewController](controllerClass.new())
+  let controller = sceneWindow.rootViewController
   result = cast[UIView](viewClass.alloc()).initWithFrame(sceneWindow.bounds)
   result.setMultipleTouchEnabled(true)
   result.setOpaque(not transparent)
   controller.setView(result)
-  sceneWindow.setRootViewController(controller)
-  # The window now owns the controller, which in turn owns its view.
-  result.release()
-  controller.release()
+  result.release() # The controller retains its view.
   sceneWindow.makeKeyAndVisible()
   discard controller.becomeFirstResponder()
   result.setNeedsLayout()
@@ -81,13 +80,15 @@ proc installView(viewClass: ObjcClass, transparent: bool): UIView =
 proc newWindow(screen: int32, transparent, opengl: bool): WindowUIKit =
   if active != nil or screen notin [-1'i32, 0'i32]:
     raise newException(ValueError, "Only one UIKit window is supported")
-  when defined(siwinUIKitStep):
-    yieldToUIKit() # Resume when UIKit connects the scene.
   if sceneWindow == nil:
-    raise newException(
-      ValueError,
-      "Create a window inside runUIKitApp or build with --noMain -d:siwinUIKitStep",
-    )
+    when defined(siwinUIKitStep):
+      # A fallback renderer can reuse the scene after a failed first attempt.
+      yieldToUIKit()
+    else:
+      raise newException(
+        ValueError,
+        "Create a window inside runUIKitApp or build with --noMain -d:siwinUIKitStep",
+      )
   var view: UIView
   var layer: CALayer
   withUIKit:
@@ -146,14 +147,12 @@ method close(window: WindowUIKit) =
   window.releaseKeys()
   if window.view != nil:
     withUIKit:
+      displayLink.setPaused(true)
       discard window.view.setTextInput(false)
   if window.eventsHandler.onClose != nil:
     window.eventsHandler.onClose(CloseEvent(window: window))
   if window.gl.initialized:
     window.gl = EaglSurface()
-  when defined(siwinUIKitStep):
-    if window == active:
-      stopStepping()
   window.layer = nil
   window.view = nil
 
@@ -187,7 +186,13 @@ method step(window: WindowUIKit) =
   if window.closed or window != active:
     return
   when defined(siwinUIKitStep):
-    yieldToUIKit()
+    if window.inStep:
+      raise
+        newException(ValueError, "Cannot call step() recursively from a UIKit callback")
+    window.inStep = true
+    defer:
+      window.inStep = false
+    yieldToUIKit(window)
     window.serviceWindow()
   else:
     raise newException(
@@ -244,7 +249,7 @@ proc changeFocus(focused: bool) =
       active.gl.finish()
     active.input.cancelTouches(active)
     active.releaseKeys()
-  if active.eventsHandler.onStateBoolChanged != nil:
+  if active.opened and active.eventsHandler.onStateBoolChanged != nil:
     active.eventsHandler.onStateBoolChanged(
       StateBoolChangedEvent(
         window: active,
@@ -264,7 +269,7 @@ proc handleSceneEvent(event: UIKitSceneEvent) =
     changeFocus(false)
   of UIKitSceneEvent.willEnterForeground, UIKitSceneEvent.didEnterBackground:
     discard
-  if sceneEvent != nil:
+  if active.opened and sceneEvent != nil:
     sceneEvent(event)
 
 proc receivingInput(): bool =
@@ -388,6 +393,9 @@ proc connect(
     options: NSObject,
 ) {.cdecl.} =
   sceneWindow = UIWindow.alloc().initWithScene(scene)
+  let controller = cast[UIViewController](controllerClass.new())
+  sceneWindow.setRootViewController(controller)
+  controller.release()
   when defined(siwinUIKitStep):
     resumeApplication()
   else:
@@ -435,7 +443,7 @@ proc registerDelegates() =
       proc(self: NSObject, cmd: SEL, scene: UIWindowScene) {.cdecl.} =
         withApplication:
           handleSceneEvent(UIKitSceneEvent.didBecomeActive)
-        displayLink.setPaused(false)
+        displayLink.setPaused(active == nil or active.closed)
     addMethod "sceneWillResignActive:",
       proc(self: NSObject, cmd: SEL, scene: UIWindowScene) {.cdecl.} =
         displayLink.setPaused(true)
