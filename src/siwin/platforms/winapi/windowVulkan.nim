@@ -66,7 +66,8 @@ proc initWindowWinapiVulkan(
 
 
 method renderImpl*(window: WindowWinapiVulkan) =
-  window.eventsHandler.pushEvent onRender, window.newRenderEvent()
+  let event = window.newRenderEvent()
+  window.eventsHandler.pushEvent onRender, event
 
 method presentImpl*(window: WindowWinapiVulkan) =
   window.hdc.SwapBuffers

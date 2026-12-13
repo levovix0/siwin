@@ -105,7 +105,8 @@ method `vsync=`*(window: WindowWinapiOpengl, v: bool, silent = false) =
 
 method renderImpl*(window: WindowWinapiOpengl) =
   window.makeCurrent()
-  window.eventsHandler.pushEvent onRender, window.newRenderEvent()
+  let event = window.newRenderEvent()
+  window.eventsHandler.pushEvent onRender, event
 
 method presentImpl*(window: WindowWinapiOpengl) =
   window.hdc.SwapBuffers

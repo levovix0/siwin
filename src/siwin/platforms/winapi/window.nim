@@ -635,7 +635,8 @@ method `content=`*(clipboard: ClipboardWinapi, content: ClipboardConvertableCont
 
 
 method renderImpl*(window: WindowWinapi) {.base.} =
-  window.eventsHandler.pushEvent onRender, window.newRenderEvent()
+  let event = window.newRenderEvent()
+  window.eventsHandler.pushEvent onRender, event
 
 method presentImpl*(window: WindowWinapi) {.base.} =
   if window of WindowWinapiSoftwareRendering and

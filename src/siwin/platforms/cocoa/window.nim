@@ -2289,7 +2289,8 @@ method serviceWindow*(window: WindowCocoa) =
       window.WindowCocoaSoftwareRendering.softwarePresentEnabled
     if presentSoftware:
       window.WindowCocoaSoftwareRendering.resizeSoftwarePixelBuffer(window.m_size)
-    window.eventsHandler.pushEvent onRender, window.newRenderEvent()
+    let event = window.newRenderEvent()
+    window.eventsHandler.pushEvent onRender, event
     window.sealRenderFrame()
 
     if window.takeReadyRenderFrame():

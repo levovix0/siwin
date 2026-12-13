@@ -619,6 +619,7 @@ proc newRenderEvent*(window: Window): RenderEvent =
 proc sealRenderFrame*(window: Window) =
   ## Backend hook: called right after `onRender` returns. A frame that was
   ## not delayed counts as rendered and may present at once.
+  if window.m_frame.state == nil: return
   var expected = frameOpen
   discard window.m_frame.state.stage.compareExchange(
     expected, frameReady, moAcquireRelease, moAcquireRelease)
