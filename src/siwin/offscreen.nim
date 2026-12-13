@@ -2,7 +2,9 @@ import ./[siwindefs]
 import ./platforms/any/window
 
 when not siwin_use_lib:
-  when defined(android):
+  when defined(ios):
+    import ./platforms/uikit/window as uiKitWindow
+  elif defined(android):
     import ./platforms/android/window
   elif (defined(linux) or defined(bsd)) and not defined(android):
     import ./platforms/x11/[offscreen, siwinGlobals]
@@ -13,7 +15,9 @@ when not siwin_use_lib:
   proc newOpenglContext*(
     globals: SiwinGlobals
   ): Window =
-    when defined(android):
+    when defined(ios):
+      newOpenglContextUIKit()
+    elif defined(android):
       newOpenglWindowAndroid()
     elif (defined(linux) or defined(bsd)) and not defined(android):
       if globals of SiwinGlobalsX11:

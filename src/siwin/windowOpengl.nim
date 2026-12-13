@@ -20,6 +20,9 @@ when not siwin_use_lib:
     import ./platforms/winapi/window as winapiWindow
     import ./platforms/winapi/windowOpengl as winapiWindowOpengl
 
+  elif defined(ios):
+    import ./platforms/uikit/window as uiKitWindow
+
   elif defined(macosx):
     import ./platforms/cocoa/window as cocoaWindow
 
@@ -74,6 +77,8 @@ when not siwin_use_lib:
         globals = globals.SiwinGlobalsWinapi,
       )
 
+    elif defined(ios):
+      newOpenglWindowUIKit(screen, transparent)
     elif defined(macosx):
       newOpenglWindowCocoa(
         size, title,

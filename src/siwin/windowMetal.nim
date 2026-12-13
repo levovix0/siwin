@@ -4,7 +4,9 @@ import window
 import ./platforms
 
 when not siwin_use_lib:
-  when defined(macosx):
+  when defined(ios):
+    import ./platforms/uikit/window as uiKitWindow
+  elif defined(macosx):
     import ./platforms/cocoa/window as cocoaWindow
 
 when not siwin_use_lib:
@@ -18,14 +20,16 @@ when not siwin_use_lib:
     frameless = false,
     transparent = false,
   ): Window =
-    when defined(macosx):
+    when defined(ios):
+      newMetalWindowUIKit(screen, transparent)
+    elif defined(macosx):
       newMetalWindowCocoa(
         size, title,
         (if screen == -1: defaultScreenCocoa() else: screenCocoa(screen)),
         resizable, fullscreen, frameless, transparent
       )
     else:
-      raise SiwinPlatformSupportDefect.newException("Metal windows are supported only on macOS")
+      raise SiwinPlatformSupportDefect.newException("Metal windows are supported only on macOS and iOS")
 
 proc siwin_new_metal_window(
   globals: SiwinGlobals,
