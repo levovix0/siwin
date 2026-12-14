@@ -103,9 +103,10 @@ method `vsync=`*(window: WindowWinapiOpengl, v: bool, silent = false) =
     if not silent:
       raise OSError.newException("failed to " & (if v: "enable" else: "disable") & " vsync")
 
-method displayImpl(window: WindowWinapiOpengl) =
+method prepareRender*(window: WindowWinapiOpengl) =
   window.makeCurrent()
-  window.eventsHandler.pushEvent onRender, RenderEvent(window: window)
+
+method presentImpl*(window: WindowWinapiOpengl) =
   window.hdc.SwapBuffers
 
 

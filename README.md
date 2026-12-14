@@ -441,6 +441,65 @@ window.serviceWindow()
 
 See [text_input.nim](examples/text_input.nim) for a complete loop that combines native input, cursor blinking, and scroll-decay deadlines.
 
+<h2 align="center">rendering on a separate thread</h2>
+
+Normally Siwin presents the window's surface when `onRender` returns.
+If a worker draws the frame, call `delay()` **before** sending it the job.
+Keep the window and event on the window thread. Send the worker a copy of
+the frame token and the size it should draw.
+
+For example, if your application has a render queue, you can use the same
+handler for animations and live resizing.
+
+```nim
+window.rendersResizeSynchronously = true  # optional
+window.eventsHandler.onRender = proc(e: RenderEvent) =
+  let frame = e.frame
+  frame.delay()
+  renderQueue.send(RenderJob(frame: frame, size: e.window.size))
+```
+
+When the worker finishes, call one of the following.
+
+- `frame.finish()` tells Siwin it can present its usual surface.
+- `frame.finish(presentation)` gives Siwin a callback to run on the window
+  thread in place of its usual swap. Use this when the renderer owns the
+  image, for example a Metal drawable.
+- `frame.cancel()` drops the frame. Cancel jobs you replace or fail to draw.
+
+During normal drawing the window keeps processing input. When the worker
+finishes, Siwin checks that the frame is still current and fits the window.
+A newer render, a size change or a closed window can cause Siwin to drop it.
+An image the renderer already presented is outside Siwin's control.
+
+### Live resizing
+
+When a window grows, its old image may leave a strip along the new edge.
+Set `window.rendersResizeSynchronously = true` to give the renderer a chance
+to show the new image together with the new size. It defaults to false.
+
+- **macOS** draws inside AppKit's resize callback. A Metal renderer can present
+  in the same Core Animation transaction as the window resize.
+- **Wayland** acknowledges the compositor's requested size before committing
+  the new buffer.
+- **X11** signals a sync counter after drawing if the window manager requested
+  it. With extended sync, the compositor can hold the old image until then.
+- **Windows** draws during `WM_SIZE`. The window thread can answer messages
+  sent directly by a worker while it waits. Windows still decides when the
+  image appears, so a resize can briefly show an uncovered edge.
+- Other platforms keep the normal redraw path.
+
+The worker can check `frame.renderingResize` to decide whether to prepare a
+special presentation. During these resizes the window thread waits up to
+one second for a delayed frame. Slow frames slow down resizing. The worker
+must be able to finish without the normal event loop running.
+Late or duplicate calls to `finish` return false.
+
+See [the frame tests](tests/t_frame_presentation.nim) for examples of
+`newFramePresentation` with a shared pointer or an isolated Nim value.
+Siwin releases the payload once, even if it drops the frame. Cleanup must
+be safe on either thread.
+
 <h2 align="center">running multiple windows</h2>
 
 ```nim

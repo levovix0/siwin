@@ -1,7 +1,8 @@
-import std/[atomics, times, monotimes, options, sequtils, tables]
+import std/[atomics, locks, os, times, monotimes, options, sequtils, tables]
 import pkg/[vmath]
 import ../../[siwindefs, colorutils]
-import ./[clipboards]
+import ./[clipboards, framepresentation, framewait]
+export FramePresentation, FramePresentProc, FrameReleaseProc, newFramePresentation
 
 
 when siwin_use_pure_enums:
@@ -33,6 +34,30 @@ type
   EventLoopWaker* = object
     ## A narrow, copyable capability for waking an event loop from another thread.
     state: EventLoopWakeState
+
+  FrameStage = enum
+    frameOpen      ## The render callback has read event.frame.
+    frameDelayed   ## The worker has the frame.
+    frameReady     ## The worker finished and the window can present.
+    frameDropped   ## Cancelled, superseded or already consumed.
+
+  FrameStateObj = object
+    ## Shared frame state. Outlives the window slot until every holder
+    ## (window slot, render thread) releases it.
+    owners: Atomic[int]
+    size: IVec2
+    waker: EventLoopWaker
+    synchronous: bool
+    # The stage and its optional payload change together under this lock.
+    lock: Lock
+    stage: FrameStage
+    presentation: FramePresentation
+    changed: FrameSignal
+    timedWait: bool
+
+  Frame* = object
+    ## Copyable token. Call delay before sending to a rendering thread.
+    state: ptr FrameStateObj
 
   EventLoopUnsupportedDefect* = object of Defect
     ## Raised on platforms whose global event loop is not implemented yet.
@@ -223,6 +248,7 @@ type
     ## the user asked to close this window (window-manager close button, alt+f4)
   CloseEvent* = object of AnyWindowEvent
   RenderEvent* = object of AnyWindowEvent
+    renderId: uint
 
   TickEvent* = object of AnyWindowEvent
     deltaTime*: Duration
@@ -319,7 +345,7 @@ type
       ## Return true to close the window, false to keep it open.
       ## Without a handler the window closes.
     onClose*:        proc(e: CloseEvent)  ## this window was closed (by pressing window close button, alt+f4, or by code)
-    onRender*:       proc(e: RenderEvent)  ## this window is beeng redrawn, a full frame should be drawn on window until this callback finishes
+    onRender*:       proc(e: RenderEvent)  ## Draw a full frame or delay it for a worker.
     onTick*:         proc(e: TickEvent)  ## some time has passed and all pending events was handled
     onResize*:       proc(e: ResizeEvent)  ## this window changed it's width or height
     onWindowMove*:   proc(e: WindowMoveEvent)  ## this window changed it's position on screen
@@ -353,8 +379,13 @@ type
     eventsHandler*: WindowEventsHandler
 
     clicking: set[MouseButton]
-    
+
     redrawRequested: bool
+    m_frame: Frame
+    renderId: uint
+    m_rendersResizeSynchronously: bool
+    m_renderingResize: bool
+    dispatchingRender: bool
 
     lastTickTime: MonoTime
 
@@ -417,6 +448,51 @@ proc `=copy`(dest: var EventLoopWaker, source: EventLoopWaker) =
   `=destroy`(dest)
   dest.state = source.state
 
+proc retainFrameState(state: ptr FrameStateObj) {.inline.} =
+  if state != nil:
+    discard state.owners.fetchAdd(1, moRelaxed)
+
+proc releaseFrameState(state: ptr FrameStateObj) {.inline.} =
+  if state != nil and state.owners.fetchSub(1, moAcquireRelease) == 1:
+    `=destroy`(state.presentation)
+    `=destroy`(state.waker)
+    if state.timedWait:
+      closeFrameSignal(state.changed)
+    deinitLock(state.lock)
+    deallocShared(state)
+
+proc `=destroy`*(frame: Frame) {.siwin_destructor.} =
+  releaseFrameState(frame.state)
+
+proc `=wasMoved`*(frame: var Frame) =
+  frame.state = nil
+
+proc `=dup`*(frame: Frame): Frame =
+  retainFrameState(frame.state)
+  result.state = frame.state
+
+proc `=copy`*(dest: var Frame, source: Frame) =
+  retainFrameState(source.state)
+  `=destroy`(dest)
+  dest.state = source.state
+
+when compileOption("mm", "refc"):
+  proc `=deepCopy`(state: ptr FrameStateObj): ptr FrameStateObj =
+    # Refc's thread argument copy traverses fields without using `=copy`.
+    retainFrameState(state)
+    state
+
+proc discardRenderFrame*(frame: var Frame) {.raises: [].} =
+  ## Backend hook for replacement and close. Retire even a ready payload
+  ## immediately, regardless of how long the renderer holds its token.
+  let state = frame.state
+  if state == nil: return
+  var discarded: FramePresentation
+  withLock state.lock:
+    state.stage = frameDropped
+    discarded = move state.presentation
+  frame = default(Frame)
+
 proc `=destroy`(globals: SiwinGlobalsObj) {.siwin_destructor.} =
   if globals.eventLoopState != nil:
     globals.eventLoopState.alive.store(false)
@@ -462,6 +538,7 @@ proc closeRequestAccepted*(window: Window): bool =
 method close*(window: Window) {.base.} =
   ## request window close
   window.m_closed = true
+  discardRenderFrame(window.m_frame)
 
 proc transparent*(window: Window): bool = window.m_transparent
 proc backdrop*(window: Window): WindowBackdropConfig = window.m_backdrop
@@ -484,6 +561,15 @@ proc visible*(window: Window): bool = window.m_visible
 proc resizable*(window: Window): bool = window.m_resizable
 proc preservesContentDuringLiveResize*(window: Window): bool =
   window.m_preservesContentDuringLiveResize
+proc rendersResizeSynchronously*(window: Window): bool =
+  ## True if the window coordinates drawing with native resize events.
+  ## Stays false on platforms without this support.
+  window.m_rendersResizeSynchronously
+proc renderingResize*(window: Window): bool =
+  ## True while `onRender` draws the frame for a native resize in progress.
+  ## A renderer can present that frame together with the window's new size.
+  window.m_renderingResize
+
 proc minSize*(window: Window): IVec2 = window.m_minSize
 proc maxSize*(window: Window): IVec2 = window.m_maxSize
 
@@ -517,6 +603,140 @@ method uiScale*(window: Window): float32 {.base.} = 1'f32
 
 method redraw*(window: Window) {.base.} = window.redrawRequested = true
   ## request render
+
+method frameWaker*(window: Window): EventLoopWaker {.base.} = discard
+  ## Backend hook: the waker finished frames use to announce completion.
+
+proc wake*(waker: EventLoopWaker) {.gcsafe, raises: [].}
+
+proc frame*(event: RenderEvent): Frame =
+  ## Read during onRender. Keep the token, never the event, on a worker.
+  ## Immediate draws that never access event.frame allocate no shared state.
+  let window = event.window
+  if window == nil or window.closed or event.renderId == 0 or
+      event.renderId != window.renderId:
+    return
+  if window.m_frame.state == nil:
+    let state = cast[ptr FrameStateObj](allocShared0(sizeof(FrameStateObj)))
+    state.owners.store(1, moRelaxed)
+    initLock(state.lock)
+    state.size = window.size
+    state.synchronous = window.m_renderingResize
+    if state.synchronous:
+      state.timedWait = initFrameSignal(state.changed)
+    else:
+      state.waker = window.frameWaker()
+    window.m_frame.state = state
+  window.m_frame
+
+proc renderingResize*(frame: Frame): bool {.inline.} =
+  ## Safe to query on the render thread without retaining the window.
+  frame.state != nil and frame.state.synchronous
+
+proc delay*(frame: Frame) =
+  ## Call inside onRender before publishing the token to a worker.
+  let state = frame.state
+  if state == nil: return
+  withLock state.lock:
+    if state.stage == frameOpen:
+      state.stage = frameDelayed
+
+proc resolve(
+    frame: Frame, stage: FrameStage, presentation: sink FramePresentation,
+): bool {.gcsafe, raises: [].} =
+  let state = frame.state
+  if state == nil: return
+  withLock state.lock:
+    case state.stage
+    of frameOpen:
+      if stage != frameDropped: return
+    of frameDelayed: discard
+    of frameReady, frameDropped: return
+    state.presentation = move presentation
+    state.stage = stage
+    if state.timedWait:
+      signalFrame(state.changed)
+  state.waker.wake() # Empty for a synchronous resize.
+  true
+
+proc finish*(
+    frame: Frame, presentation: sink FramePresentation = default(FramePresentation),
+): bool {.gcsafe, raises: [], discardable.} =
+  ## Accept a delayed frame once. False for late, cancelled or duplicate
+  ## replies. A newer render or size change can still supersede this frame.
+  frame.resolve(frameReady, presentation)
+
+proc cancel*(frame: Frame) {.gcsafe, raises: [].} =
+  ## Abandon an open or delayed frame. Also releases a waiting resize.
+  discard frame.resolve(frameDropped, default(FramePresentation))
+
+proc hasRenderFrame*(window: Window): bool =
+  ## Backend hook. A pending frame still needs a presentation decision.
+  window.m_frame.state != nil
+
+proc serviceRender*(window: Window, resize = false): bool =
+  ## Backend hook. Run the callback or collect an earlier worker reply.
+  ## Return true only if the backend should swap its own surface.
+  if window.closed or window.dispatchingRender: return
+  if not window.redrawRequested and not window.hasRenderFrame(): return
+  window.dispatchingRender = true
+  window.m_renderingResize = resize
+  defer:
+    window.m_renderingResize = false
+    window.dispatchingRender = false
+
+  if window.redrawRequested:
+    window.redrawRequested = false
+    discardRenderFrame(window.m_frame)
+    let size = window.size
+    inc window.renderId
+    try:
+      if window.eventsHandler.onRender != nil:
+        window.eventsHandler.onRender(RenderEvent(window: window, renderId: window.renderId))
+    except:
+      discardRenderFrame(window.m_frame)
+      raise
+    finally:
+      inc window.renderId # Invalidate the event even during presentation.
+    if window.closed or window.size != size:
+      discardRenderFrame(window.m_frame)
+      return
+    if not window.hasRenderFrame(): return true
+
+  let state = window.m_frame.state
+  if state == nil: return
+  if window.closed or state.size != window.size:
+    discardRenderFrame(window.m_frame)
+    return
+
+  when defined(windows):
+    # A sent message can close the window and release its frame during the
+    # wait. Keep the lock and event alive until we have left the critical section.
+    retainFrameState(state)
+    defer: releaseFrameState(state)
+  var presentation: FramePresentation
+  withLock state.lock:
+    if state.stage == frameDelayed:
+      if not state.synchronous: return
+      let deadline = getMonoTime() + initDuration(seconds = 1)
+      while state.stage == frameDelayed and getMonoTime() < deadline:
+        if not state.timedWait or not waitUntil(state.changed, state.lock, deadline):
+          when defined(windows):
+            break # Never fall back to a blocking wait on a window thread.
+          else:
+            release(state.lock)
+            sleep(1)
+            acquire(state.lock)
+        when defined(windows):
+          if window.closed or window.m_size != state.size:
+            state.stage = frameDropped
+    result = state.stage in {frameOpen, frameReady}
+    state.stage = frameDropped
+    presentation = move state.presentation
+  # Detach the slot and release the lock before running any user code.
+  window.m_frame = default(Frame)
+  if result:
+    result = not presentation.presentFrame()
 
 method `frameless=`*(window: Window, v: bool) {.base.} = discard
 
@@ -610,6 +830,17 @@ method `resizable=`*(window: Window, v: bool) {.base.} = discard
 
 method `preservesContentDuringLiveResize=`*(window: Window, v: bool) {.base.} =
   window.m_preservesContentDuringLiveResize = v
+
+method `rendersResizeSynchronously=`*(window: Window, v: bool) {.base.} =
+  ## Opts into render callbacks that synchronize with native resizes.
+  ## Cocoa calls `onRender` inside AppKit's resize step. On X11, the service
+  ## pass calls it before acknowledging a window-manager sync request. On
+  ## Wayland, the service pass calls it after configure acknowledgement and
+  ## before swapping the new buffer. `renderingResize` is true during each
+  ## callback. X11 compositors that support extended sync hold the old frame
+  ## until acknowledgement. Windows renders in WM_SIZE and handles sent messages
+  ## from the worker. The desktop compositor controls when the image appears.
+  discard
 
 method `minSize=`*(window: Window, v: IVec2) {.base.} = discard
   ## set minimum size

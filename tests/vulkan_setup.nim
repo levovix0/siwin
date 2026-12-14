@@ -155,9 +155,9 @@ proc createInstance*(extensions: openArray[cstring]): VkInstance =
     ppEnabledExtensionNames: if extensions.len == 0: nil else: cast[cstringArray](unsafeAddr extensions[0]),
   )
 
-  if vkCreateInstance(instanceCreateInfo.addr, nil, result.addr) != VKSuccess:
-    echo("failed to create instance")
-    quit(0)
+  let status = vkCreateInstance(instanceCreateInfo.addr, nil, result.addr)
+  if status != VKSuccess:
+    quit("vkCreateInstance failed with " & $status)
 
   vkInit(result)
 
@@ -576,7 +576,16 @@ proc init*() =
 
 proc tick*() =
   var imageIndex: uint32
-  discard vkAcquireNextImageKHR(device, swapChain.swapChain, uint64.high, semaphores.imageAvailable, VkFence(VK_NULL_HANDLE), imageIndex.addr)
+  let acquired = vkAcquireNextImageKHR(
+    device,
+    swapChain.swapChain,
+    uint64.high,
+    semaphores.imageAvailable,
+    VkFence(VK_NULL_HANDLE),
+    imageIndex.addr,
+  )
+  if acquired notin [VK_SUCCESS, VK_SUBOPTIMAL_KHR]:
+    quit("vkAcquireNextImageKHR failed with " & $acquired)
   var
     waitSemaphores = [semaphores.imageAvailable]
     waitStages = [
@@ -606,7 +615,9 @@ proc tick*() =
       pImageIndices: imageIndex.addr,
       pResults: nil,
     )
-  discard vkQueuePresentKHR(presentQueue, presentInfo.addr)
+  let presented = vkQueuePresentKHR(presentQueue, presentInfo.addr)
+  if presented notin [VK_SUCCESS, VK_SUBOPTIMAL_KHR]:
+    quit("vkQueuePresentKHR failed with " & $presented)
 
 proc deinit*() =
   discard vkDeviceWaitIdle(device)
