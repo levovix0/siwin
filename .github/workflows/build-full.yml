@@ -48,8 +48,12 @@ jobs:
     - name: Vulkan diagnostics
       if: runner.os == 'Linux'
       run: |
-        ls -la /usr/share/vulkan/icd.d || true
-        vulkaninfo --summary || true
+        # Mesa ships both lvp_icd.json and architecture-suffixed names.
+        drivers=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+        test -f "${drivers[0]}"
+        export VK_DRIVER_FILES="${drivers[0]}"
+        echo "VK_DRIVER_FILES=$VK_DRIVER_FILES" >> "$GITHUB_ENV"
+        vulkaninfo --summary
 
     - name: Install GrabNim
       if: runner.os != 'Windows'
@@ -119,12 +123,10 @@ jobs:
         LIBGL_ALWAYS_SOFTWARE: "1"
         MESA_GL_VERSION_OVERRIDE: "3.3"
         MESA_GLSL_VERSION_OVERRIDE: "330"
-        VK_ICD_FILENAMES: "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
-        VK_DRIVER_FILES: "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
       run: |
         xvfb-run -a -s "-screen 0 1280x1024x24" "$NIMBLE_BIN" --features:siwin_examples test
 
-    - name: Test Wayland event loop
+    - name: Test Wayland event loop, OpenGL and Vulkan
       if: runner.os == 'Linux'
       env:
         GALLIUM_DRIVER: "llvmpipe"
@@ -154,11 +156,10 @@ jobs:
           sleep 0.1
         done
 
-        XDG_SESSION_TYPE=wayland \
-          WAYLAND_DISPLAY=wayland-siwin \
-          DISPLAY= \
-          nim c -r -d:siwin.vulkan=off --threads:on --hints:off \
-          tests/t_event_loop.nim
+        export XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-siwin DISPLAY=
+        nim c -r -d:siwin.vulkan=off --threads:on --hints:off tests/t_event_loop.nim
+        timeout 60s tests/t_opengl
+        timeout 60s tests/t_vulkan
 
     # - name: Build Tests (Vulkan Compile Check)
     #   if: runner.os == 'Linux'
