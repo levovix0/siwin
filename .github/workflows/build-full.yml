@@ -21,7 +21,7 @@ jobs:
           - '2.2.8'
         os:
           - ubuntu-24.04
-          - macos-15
+          - macos-15-intel
           - windows-2022
     steps:
     - uses: actions/checkout@v1
@@ -107,7 +107,7 @@ jobs:
         path: |
           deps/
           ~/.nimble/
-        key: ${{ runner.os }}-${{ hashFiles('siwin.nimble') }}
+        key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('siwin.nimble') }}
 
     - name: Install Deps
       env:
