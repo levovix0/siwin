@@ -133,7 +133,13 @@ test "OpenGL":
       (name: "legacy", vertSrc: vertSrcLegacy, fragSrc: fragSrcLegacy)
     ]
 
+    let version = $cast[cstring](glGetString(GlVersion))
+    echo "OpenGL context: ", version
     for variant in shaderVariants:
+      # EGL can return an ES context. Asking Mesa to link desktop GLSL there
+      # can crash if a previous GLX run populated the shader cache.
+      if variant.name == "core" and version.startsWith("OpenGL ES"):
+        continue
       try:
         let
           vs = compileShader(GlVertexShader, variant.vertSrc)

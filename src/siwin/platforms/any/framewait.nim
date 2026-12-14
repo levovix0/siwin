@@ -1,4 +1,6 @@
-import std/[locks, monotimes, times]
+import std/[locks, monotimes]
+when defined(windows) or defined(macosx):
+  import std/times
 
 when defined(windows):
   import winim/inc/[windef, winbase, winuser]
