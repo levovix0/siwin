@@ -214,6 +214,7 @@ proc `=destroy`(buffer: Buffer) {.siwin_destructor.} =
 
 
 proc `=destroy`(window: WindowWinapiObj) {.siwin_destructor.} =
+  discardRenderFrame(window.addr[].m_frame)
   if window.hdc != 0:
     DeleteDC window.hdc
 
@@ -634,9 +635,7 @@ method `content=`*(clipboard: ClipboardWinapi, content: ClipboardConvertableCont
   CloseClipboard()
 
 
-method renderImpl*(window: WindowWinapi) {.base.} =
-  let event = window.newRenderEvent()
-  window.eventsHandler.pushEvent onRender, event
+method prepareRender*(window: WindowWinapi) {.base.} = discard
 
 method presentImpl*(window: WindowWinapi) {.base.} =
   if window of WindowWinapiSoftwareRendering and
@@ -645,12 +644,6 @@ method presentImpl*(window: WindowWinapi) {.base.} =
       window.hdc, 0, 0, window.m_size.x, window.m_size.y,
       window.WindowWinapiSoftwareRendering.buffer.hdc, 0, 0, SrcCopy
     )
-
-method displayImpl(window: WindowWinapi) {.base.} =
-  window.renderImpl()
-  window.sealRenderFrame()
-  if window.takeReadyRenderFrame():
-    window.presentImpl()
 
 
 method firstStep*(window: WindowWinapi, makeVisible = true) =
@@ -754,14 +747,15 @@ method serviceWindow*(window: WindowWinapi) =
   )
   window.lastTickTime = now
 
-  if window.closed:
+  if window.closed or window.dispatchingRender:
     return
 
   if window.redrawRequested:
-    window.redrawRequested = false
-    if window.m_size.x > 0 and window.m_size.y > 0:
-      window.displayImpl()
-  elif window.takeReadyRenderFrame():
+    if window.m_size.x <= 0 or window.m_size.y <= 0:
+      window.redrawRequested = false
+      return
+    window.prepareRender()
+  if window.serviceRender():
     window.presentImpl()
 
 method frameWaker*(window: WindowWinapi): EventLoopWaker =
@@ -833,6 +827,7 @@ proc poolEvent(window: WindowWinapi, message: Uint, wParam: WParam, lParam: LPar
 
   of WmDestroy:
     window.m_closed = true
+    discardRenderFrame(window.m_frame)
     window.eventsHandler.pushEvent onClose, CloseEvent(window: window)
     PostQuitMessage(0)
 

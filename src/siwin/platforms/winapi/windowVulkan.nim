@@ -65,10 +65,6 @@ proc initWindowWinapiVulkan(
     raise OSError.newException("Failed to create Vulkan surface, error: " & $res)
 
 
-method renderImpl*(window: WindowWinapiVulkan) =
-  let event = window.newRenderEvent()
-  window.eventsHandler.pushEvent onRender, event
-
 method presentImpl*(window: WindowWinapiVulkan) =
   window.hdc.SwapBuffers
 

@@ -443,54 +443,57 @@ See [text_input.nim](examples/text_input.nim) for a complete loop that combines 
 
 <h2 align="center">rendering on a separate thread</h2>
 
-By default `onRender` draws the frame and siwin presents the surface as soon as the callback returns.
-If you are using a render thread, call `delay` before returning from onRender.
-Call `finish` when the frame is ready to be presented or `cancel` when frame should not or could not be drawn.
+Normally Siwin presents the window's surface when `onRender` returns.
+If a worker draws the frame, call `delay()` **before** sending it the job.
+Keep the window and event on the window thread. Send the worker a copy of
+the frame token and the size it should draw.
+
+For example, if your application has a render queue, you can use the same
+handler for animations and live resizing.
 
 ```nim
-import siwin, vmath, std/[locks, options]
-
-type
-  RenderJob = object
-    frame: Frame
-    size: IVec2
-  
-  RenderQueue = ref object
-    lock: Lock
-    cond: Cond
-    nextJob: Option[RenderJob]
-
-
-proc renderThread(q: RenderQueue) {.thread.} =
-  while true:
-    var job: RenderJob
-    withLock(q.lock):
-      while q.nextJob.isNone:
-        wait(q.cond, q.lock)
-      job = get q.nextJob
-      q.nextJob = none RenderJob
-    # ... draw the frame ...
-    finish job.frame  # notify the event thread that frame is drawn
-
-let globals = newSiwinGlobals()
-let window = globals.newSoftwareRenderingWindow()
-
-var queue = RenderQueue()
-queue.lock.initLock()
-queue.cond.initCond()
-
-var renderer: Thread[RenderQueue]
-createThread(renderer, renderThread, queue)
-
+window.rendersResizeSynchronously = true  # optional
 window.eventsHandler.onRender = proc(e: RenderEvent) =
-  # Freeze everything the renderer needs for this frame, then hand it over.
-  withLock(queue.lock):
-    queue.nextJob = some RenderJob(frame: e.frame, size: e.window.size)
-    signal(queue.cond)
-  delay e.frame  # finish onRender without drawing the frame
-
-globals.runEventDriven(window)
+  let frame = e.frame
+  frame.delay()
+  renderQueue.send(RenderJob(frame: frame, size: e.window.size))
 ```
+
+When the worker finishes, call one of the following.
+
+- `frame.finish()` tells Siwin it can present its usual surface.
+- `frame.finish(presentation)` gives Siwin a callback to run on the window
+  thread in place of its usual swap. Use this when the renderer owns the
+  image, for example a Metal drawable.
+- `frame.cancel()` drops the frame. Cancel jobs you replace or fail to draw.
+
+During normal drawing the window keeps processing input. When the worker
+finishes, Siwin checks that the frame is still current and fits the window.
+A newer render, a size change or a closed window can cause Siwin to drop it.
+An image the renderer already presented is outside Siwin's control.
+
+### Live resizing
+
+When a window grows, its old image may leave a strip along the new edge.
+Set `window.rendersResizeSynchronously = true` to give the renderer a chance
+to show the new image together with the new size. This works on macOS,
+Wayland and X11 with a window manager that supports synchronized resizing.
+It defaults to false and stays false on other platforms.
+
+On macOS, `onRender` can run as soon as `onResize` returns. On Wayland,
+Siwin waits for the configure acknowledgement. On X11, Siwin coordinates
+with the window manager's resize request.
+
+The worker can check `frame.renderingResize` to decide whether to prepare a
+special presentation. During these resizes the window thread waits up to
+one second for a delayed frame. Slow frames slow down resizing. The worker
+must be able to finish without the window thread processing more events.
+Late or duplicate calls to `finish` return false.
+
+See [the frame tests](tests/t_frame_presentation.nim) for examples of
+`newFramePresentation` with a shared pointer or an isolated Nim value.
+Siwin releases the payload once, even if it drops the frame. Cleanup must
+be safe on either thread.
 
 <h2 align="center">running multiple windows</h2>
 

@@ -141,6 +141,7 @@ method close(window: WindowUIKit) =
   if window.closed:
     return
   window.m_closed = true
+  discardRenderFrame(window.m_frame)
   window.m_visible = false
   window.m_focused = false
   window.input.cancelTouches(window)
@@ -174,13 +175,10 @@ method serviceWindow(window: WindowUIKit) =
   window.lastTickTime = now
   if window.eventsHandler.onTick != nil:
     window.eventsHandler.onTick(TickEvent(window: window, deltaTime: delta))
-  if window.opened and window.redrawRequested and window.eventsHandler.onRender != nil:
-    window.redrawRequested = false
+  if window.closed or window.dispatchingRender or window.eventsHandler.onRender == nil: return
+  if window.redrawRequested:
     window.makeCurrent()
-    window.eventsHandler.onRender(window.newRenderEvent())
-    window.sealRenderFrame()
-
-  if window.opened and window.eventsHandler.onRender != nil and window.takeReadyRenderFrame():
+  if window.serviceRender():
     if window.gl.initialized and not window.gl.present():
       window.redraw()
 

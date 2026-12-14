@@ -103,10 +103,8 @@ method `vsync=`*(window: WindowWinapiOpengl, v: bool, silent = false) =
     if not silent:
       raise OSError.newException("failed to " & (if v: "enable" else: "disable") & " vsync")
 
-method renderImpl*(window: WindowWinapiOpengl) =
+method prepareRender*(window: WindowWinapiOpengl) =
   window.makeCurrent()
-  let event = window.newRenderEvent()
-  window.eventsHandler.pushEvent onRender, event
 
 method presentImpl*(window: WindowWinapiOpengl) =
   window.hdc.SwapBuffers

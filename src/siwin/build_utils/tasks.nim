@@ -63,7 +63,7 @@ const testTargets = [
   "t_opengl_es", "t_opengl", "t_swrendering", "t_multiwindow", "t_vulkan",
   "t_uikit_input",
   "t_offscreen", "t_macos_live_resize", "t_macos_text_input", "t_event_loop", "t_x11_size_hints",
-  "tpopup_api", "t_dynlib_loading", "t_winapi_api",
+  "t_frame_presentation", "tpopup_api", "t_dynlib_loading", "t_winapi_api",
 ]
 
 proc shouldSkipTarget(target, args: string): bool =
