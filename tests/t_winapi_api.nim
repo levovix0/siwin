@@ -82,6 +82,10 @@ when defined(windows):
         doAssert e.window.size == resized
         doAssert e.window.pixelBuffer.size == resized
       window.size = ivec2(360, 260)
+      # With synchronization off the normal WM_PAINT drives size changes.
+      # MoveWindow can return before the system delivers that paint.
+      check RedrawWindow(window.handle, nil, 0, RdwInvalidate or RdwUpdateNow) != 0
+      check resized == ivec2(360, 260)
       check draws.len == 0
       window.serviceWindow()
       check draws == @[false]
