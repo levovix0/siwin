@@ -476,18 +476,23 @@ An image the renderer already presented is outside Siwin's control.
 
 When a window grows, its old image may leave a strip along the new edge.
 Set `window.rendersResizeSynchronously = true` to give the renderer a chance
-to show the new image together with the new size. This works on macOS,
-Wayland and X11 with a window manager that supports synchronized resizing.
-It defaults to false and stays false on other platforms.
+to show the new image together with the new size. It defaults to false.
 
-On macOS, `onRender` can run as soon as `onResize` returns. On Wayland,
-Siwin waits for the configure acknowledgement. On X11, Siwin coordinates
-with the window manager's resize request.
+- **macOS** draws inside AppKit's resize callback. A Metal renderer can present
+  in the same Core Animation transaction as the window resize.
+- **Wayland** acknowledges the compositor's requested size before committing
+  the new buffer.
+- **X11** signals a sync counter after drawing if the window manager requested
+  it. With extended sync, the compositor can hold the old image until then.
+- **Windows** draws during `WM_SIZE`. The window thread can answer messages
+  sent directly by a worker while it waits. Windows still decides when the
+  image appears, so a resize can briefly show an uncovered edge.
+- Other platforms keep the normal redraw path.
 
 The worker can check `frame.renderingResize` to decide whether to prepare a
 special presentation. During these resizes the window thread waits up to
 one second for a delayed frame. Slow frames slow down resizing. The worker
-must be able to finish without the window thread processing more events.
+must be able to finish without the normal event loop running.
 Late or duplicate calls to `finish` return false.
 
 See [the frame tests](tests/t_frame_presentation.nim) for examples of

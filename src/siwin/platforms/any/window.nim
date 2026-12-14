@@ -52,7 +52,7 @@ type
     lock: Lock
     stage: FrameStage
     presentation: FramePresentation
-    changed: Cond
+    changed: FrameSignal
     timedWait: bool
 
   Frame* = object
@@ -457,7 +457,7 @@ proc releaseFrameState(state: ptr FrameStateObj) {.inline.} =
     `=destroy`(state.presentation)
     `=destroy`(state.waker)
     if state.timedWait:
-      deinitCond(state.changed)
+      closeFrameSignal(state.changed)
     deinitLock(state.lock)
     deallocShared(state)
 
@@ -623,7 +623,7 @@ proc frame*(event: RenderEvent): Frame =
     state.size = window.size
     state.synchronous = window.m_renderingResize
     if state.synchronous:
-      state.timedWait = initTimedCondition(state.changed)
+      state.timedWait = initFrameSignal(state.changed)
     else:
       state.waker = window.frameWaker()
     window.m_frame.state = state
@@ -655,7 +655,7 @@ proc resolve(
     state.presentation = move presentation
     state.stage = stage
     if state.timedWait:
-      signal(state.changed)
+      signalFrame(state.changed)
   state.waker.wake() # Empty for a synchronous resize.
   true
 
@@ -709,6 +709,11 @@ proc serviceRender*(window: Window, resize = false): bool =
     discardRenderFrame(window.m_frame)
     return
 
+  when defined(windows):
+    # A sent message can close the window and release its frame during the
+    # wait. Keep the lock and event alive until we have left the critical section.
+    retainFrameState(state)
+    defer: releaseFrameState(state)
   var presentation: FramePresentation
   withLock state.lock:
     if state.stage == frameDelayed:
@@ -716,9 +721,15 @@ proc serviceRender*(window: Window, resize = false): bool =
       let deadline = getMonoTime() + initDuration(seconds = 1)
       while state.stage == frameDelayed and getMonoTime() < deadline:
         if not state.timedWait or not waitUntil(state.changed, state.lock, deadline):
-          release(state.lock)
-          sleep(1)
-          acquire(state.lock)
+          when defined(windows):
+            break # Never fall back to a blocking wait on a window thread.
+          else:
+            release(state.lock)
+            sleep(1)
+            acquire(state.lock)
+        when defined(windows):
+          if window.closed or window.m_size != state.size:
+            state.stage = frameDropped
     result = state.stage in {frameOpen, frameReady}
     state.stage = frameDropped
     presentation = move state.presentation
@@ -827,7 +838,8 @@ method `rendersResizeSynchronously=`*(window: Window, v: bool) {.base.} =
   ## Wayland, the service pass calls it after configure acknowledgement and
   ## before swapping the new buffer. `renderingResize` is true during each
   ## callback. X11 compositors that support extended sync hold the old frame
-  ## until acknowledgement.
+  ## until acknowledgement. Windows renders in WM_SIZE and handles sent messages
+  ## from the worker. The desktop compositor controls when the image appears.
   discard
 
 method `minSize=`*(window: Window, v: IVec2) {.base.} = discard

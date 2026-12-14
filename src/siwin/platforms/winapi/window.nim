@@ -34,6 +34,7 @@ type
     hdc: Hdc
     wcursor: HCursor
     restoreSize, restorePos: IVec2
+    started, resizePending, drawing: bool
 
   WindowWinapiSoftwareRendering* = ref object of WindowWinapi
     buffer: Buffer
@@ -646,6 +647,9 @@ method presentImpl*(window: WindowWinapi) {.base.} =
     )
 
 
+method `rendersResizeSynchronously=`*(window: WindowWinapi, v: bool) =
+  window.m_rendersResizeSynchronously = v
+
 method firstStep*(window: WindowWinapi, makeVisible = true) =
   if makeVisible:
     window.visible = true
@@ -657,6 +661,7 @@ method firstStep*(window: WindowWinapi, makeVisible = true) =
   window.redrawRequested = true
 
   window.handle.UpdateWindow()
+  window.started = true
 
   window.lastTickTime = getMonoTime()
 
@@ -736,8 +741,61 @@ method waitEventsImpl(
   discard dispatchPendingWinapiMessages()
   eventActivity
 
+proc notifyResize(window: WindowWinapi) =
+  if window of WindowWinapiSoftwareRendering:
+    resizeBufferIfNeeded window.WindowWinapiSoftwareRendering.buffer, window.m_size
+  window.eventsHandler.pushEvent onResize, ResizeEvent(
+    window: window, size: window.m_size, initial: false
+  )
+
+proc renderWindow(window: WindowWinapi) =
+  if window.closed or window.drawing: return
+  if not window.redrawRequested and not window.hasRenderFrame(): return
+  if window.m_size.x <= 0 or window.m_size.y <= 0:
+    window.redrawRequested = false
+    return
+
+  # A resize can interrupt another window's OpenGL render.
+  let resize = window.resizePending and window.m_rendersResizeSynchronously
+  let previousContext = if resize: wglGetCurrentContext() else: 0
+  let previousDC = if resize: wglGetCurrentDC() else: 0
+  window.drawing = true
+  defer:
+    if resize and wglGetCurrentContext() != previousContext:
+      discard wglMakeCurrent(previousDC, previousContext)
+    window.drawing = false
+    if window.resizePending and window.opened:
+      # A nested resize must wait until the current frame releases its bitmap.
+      discard InvalidateRect(window.handle, nil, False)
+
+  if window.resizePending:
+    window.resizePending = false
+    window.notifyResize()
+    if window.closed or window.resizePending or
+        window.m_size.x <= 0 or window.m_size.y <= 0: return
+    # A full resize frame covers the damage Win32 would send to WM_PAINT.
+    if resize and window.eventsHandler.onRender != nil:
+      discard ValidateRect(window.handle, nil)
+
+  if window.redrawRequested:
+    window.prepareRender()
+  if window.serviceRender(resize):
+    window.presentImpl()
+
+proc updateClientSize(window: WindowWinapi) =
+  # WM_SIZE packs dimensions into 16-bit fields. Read the actual client area.
+  let rect = window.handle.clientRect
+  let size = ivec2(rect.right, rect.bottom)
+  if size == window.m_size: return
+  window.m_size = size
+  window.redrawRequested = true
+  if window.drawing or (window.m_rendersResizeSynchronously and window.started):
+    window.resizePending = size.x > 0 and size.y > 0
+  else:
+    window.notifyResize()
+
 method serviceWindow*(window: WindowWinapi) =
-  if window.closed:
+  if window.closed or window.drawing:
     return
 
   let now = getMonoTime()
@@ -747,16 +805,7 @@ method serviceWindow*(window: WindowWinapi) =
   )
   window.lastTickTime = now
 
-  if window.closed or window.dispatchingRender:
-    return
-
-  if window.redrawRequested:
-    if window.m_size.x <= 0 or window.m_size.y <= 0:
-      window.redrawRequested = false
-      return
-    window.prepareRender()
-  if window.serviceRender():
-    window.presentImpl()
+  window.renderWindow()
 
 method frameWaker*(window: WindowWinapi): EventLoopWaker =
   eventLoopWaker(window.globals)
@@ -786,6 +835,20 @@ proc poolEvent(window: WindowWinapi, message: Uint, wParam: WParam, lParam: LPar
   result = 0
   
   case message
+  of WmSize:
+    # The normal event loop is suspended while Windows tracks a sizing drag.
+    if window.m_rendersResizeSynchronously and window.started:
+      if wParam == SizeMinimized:
+        window.m_size = ivec2(0, 0)
+        window.resizePending = false
+        discardRenderFrame(window.m_frame)
+      else:
+        window.updateClientSize()
+        if window.resizePending:
+          window.renderWindow()
+    else:
+      return window.handle.DefWindowProc(message, wParam, lParam)
+
   of WmPaint:
     let hasUpdateRegion = window.handle.GetUpdateRect(nil, 0).bool
     var paint: PaintStruct
@@ -797,20 +860,13 @@ proc poolEvent(window: WindowWinapi, message: Uint, wParam: WParam, lParam: LPar
       )
     window.handle.EndPaint(paint.addr)
 
-    let rect = window.handle.clientRect
-    if rect.right != window.m_size.x or rect.bottom != window.m_size.y:
-      window.m_size = ivec2(rect.right, rect.bottom)
-  
-      if window of WindowWinapiSoftwareRendering:
-        resizeBufferIfNeeded window.WindowWinapiSoftwareRendering.buffer, window.m_size
-
-      window.eventsHandler.pushEvent onResize, ResizeEvent(window: window, size: window.m_size, initial: false)
-      window.redrawRequested = true
-
-    # Native damage needs presentation even when the client size is unchanged.
+    # Native damage needs presentation even when the size is unchanged.
     if hasPaintDamage:
       window.redrawRequested = true
-
+    if not window.m_minimized:
+      window.updateClientSize()
+      if window.resizePending:
+        window.renderWindow()
 
   of WmClose:
     # The close button and Alt+F4 arrive here. DefWindowProc would destroy the
