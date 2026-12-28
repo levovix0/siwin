@@ -1,6 +1,5 @@
 import std/dynlib
 import sequtils
-import x11/x except Window
 import ../../[siwindefs]
 import ./x11api
 
@@ -87,15 +86,11 @@ const
   GLX_PBUFFER_CLOBBER_MASK* = 0x08000000'i32
 
 
-const dllname =
-  when defined(linux) or defined(bsd): "libGL.so.1"
+let libGlHandle = loadLibPattern:
+  when defined(linux) or defined(bsd): "libGL.so(.1|)"
   elif defined(windows): "GL.dll"
   elif defined(macosx): "/usr/X11R6/lib/libGL.dylib"
   else: "libGL.so"
-
-
-let libGlHandle =
-  loadLibPattern(when defined(linux) or defined(bsd): "libGL.so(.1|)" else: dllname)
 
 siwin_loadDynlibIfExists libGlHandle:
   proc glxChooseVisualProc(dpy: ptr Display, screen: cint, attribList: ptr int32): PXVisualInfo {.importc: "glXChooseVisual", raises: [].}

@@ -2,19 +2,19 @@ import std/[times, monotimes, importutils, strformat, sequtils, os, options, tab
 from std/posix import
   TPollfd, Tnfds, POLLIN, POLLERR, POLLHUP, POLLNVAL, EINTR, errno, poll
 import pkg/[vmath, chroma]
-import pkg/x11/x except Window, Cursor, Time
-import pkg/x11/[xatom, cursorfont, keysym]
 import ../../[colorutils, siwindefs]
 import ../any/[window, clipboards]
+import ../any/window as anyWindow
 import ../any/[windowUtils]
 import ./[siwinGlobals, x11api]
+import ./x11api as x
 
 when defined(android):
   {.error: "x11 backend is not supported on android, do not import it".}
 
 {.experimental: "overloadableEnums".}
 
-privateAccess Window
+privateAccess anyWindow.Window
 
 type
   GraphicsContext = object
@@ -42,7 +42,7 @@ type
     pixels: pointer  # argb
   
 
-  ScreenX11* = ref object of Screen
+  ScreenX11* = ref object of anyWindow.Screen
     id: cint
     handle: PScreen
 
@@ -56,7 +56,7 @@ type
 
 
   WindowX11* = ref WindowX11Obj
-  WindowX11Obj* = object of Window
+  WindowX11Obj* = object of anyWindow.Window
     globals: SiwinGlobalsX11
     handle: x.Window
     screen: cint
@@ -154,113 +154,113 @@ siwin_loadDynlibIfExists libXcursorHandle:
 
 proc xkeyToKey(sym: KeySym): Key =
   case sym
-  of Xk_shiftL:       Key.lshift
-  of Xk_shiftR:       Key.rshift
-  of Xk_controlL:     Key.lcontrol
-  of Xk_controlR:     Key.rcontrol
-  of Xk_altL:         Key.lalt
-  of Xk_altR:         Key.ralt
-  of Xk_superL:       Key.lsystem
-  of Xk_superR:       Key.rsystem
-  of Xk_menu:         Key.menu
-  of Xk_escape:       Key.escape
-  of Xk_semicolon:    Key.semicolon
-  of Xk_slash:        Key.slash
-  of Xk_equal:        Key.equal
-  of Xk_minus:        Key.minus
-  of Xk_bracketleft:  Key.lbracket
-  of Xk_bracketright: Key.rbracket
-  of Xk_comma:        Key.comma
-  of Xk_period:       Key.dot
-  of Xk_apostrophe:   Key.quote
-  of Xk_backslash:    Key.backslash
-  of Xk_grave:        Key.tilde
-  of Xk_space:        Key.space
-  of Xk_return:       Key.enter
-  of Xk_kpEnter:      Key.enter
-  of Xk_backspace:    Key.backspace
-  of Xk_tab:          Key.tab
-  of Xk_prior:        Key.page_up
-  of Xk_next:         Key.page_down
-  of Xk_end:          Key.End
-  of Xk_home:         Key.home
-  of Xk_insert:       Key.insert
-  of Xk_delete:       Key.del
-  of Xk_kpAdd:        Key.add
-  of Xk_kpSubtract:   Key.subtract
-  of Xk_kpMultiply:   Key.multiply
-  of Xk_kpDivide:     Key.divide
-  of Xk_capsLock:     Key.capsLock
-  of Xk_numLock:      Key.numLock
-  of Xk_scrollLock:   Key.scrollLock
-  of Xk_print:        Key.printScreen
-  of Xk_kpSeparator:  Key.npadDot
-  of Xk_pause:        Key.pause
-  of Xk_f1:           Key.f1
-  of Xk_f2:           Key.f2
-  of Xk_f3:           Key.f3
-  of Xk_f4:           Key.f4
-  of Xk_f5:           Key.f5
-  of Xk_f6:           Key.f6
-  of Xk_f7:           Key.f7
-  of Xk_f8:           Key.f8
-  of Xk_f9:           Key.f9
-  of Xk_f10:          Key.f10
-  of Xk_f11:          Key.f11
-  of Xk_f12:          Key.f12
-  of Xk_f13:          Key.f13
-  of Xk_f14:          Key.f14
-  of Xk_f15:          Key.f15
-  of Xk_left:         Key.left
-  of Xk_right:        Key.right
-  of Xk_up:           Key.up
-  of Xk_down:         Key.down
-  of Xk_kpInsert:     Key.npad0
-  of Xk_kpEnd:        Key.npad1
-  of Xk_kpDown:       Key.npad2
-  of Xk_kpPagedown:   Key.npad3
-  of Xk_kpLeft:       Key.npad4
-  of Xk_kpBegin:      Key.npad5
-  of Xk_kpRight:      Key.npad6
-  of Xk_kpHome:       Key.npad7
-  of Xk_kpUp:         Key.npad8
-  of Xk_kpPageup:     Key.npad9
-  of Xk_a:            Key.a
-  of Xk_b:            Key.b
-  of Xk_c:            Key.c
-  of Xk_d:            Key.d
-  of Xk_e:            Key.e
-  of Xk_f:            Key.f
-  of Xk_g:            Key.g
-  of Xk_h:            Key.h
-  of Xk_i:            Key.i
-  of Xk_j:            Key.j
-  of Xk_k:            Key.k
-  of Xk_l:            Key.l
-  of Xk_m:            Key.m
-  of Xk_n:            Key.n
-  of Xk_o:            Key.o
-  of Xk_p:            Key.p
-  of Xk_q:            Key.q
-  of Xk_r:            Key.r
-  of Xk_s:            Key.s
-  of Xk_t:            Key.t
-  of Xk_u:            Key.u
-  of Xk_v:            Key.v
-  of Xk_w:            Key.w
-  of Xk_x:            Key.x
-  of Xk_y:            Key.y
-  of Xk_z:            Key.z
-  of Xk_0:            Key.n0
-  of Xk_1:            Key.n1
-  of Xk_2:            Key.n2
-  of Xk_3:            Key.n3
-  of Xk_4:            Key.n4
-  of Xk_5:            Key.n5
-  of Xk_6:            Key.n6
-  of Xk_7:            Key.n7
-  of Xk_8:            Key.n8
-  of Xk_9:            Key.n9
+  of XK_Shift_L:      Key.lshift
+  of XK_Shift_R:      Key.rshift
+  of XK_Control_L:    Key.lcontrol
+  of XK_Control_R:    Key.rcontrol
+  of XK_Alt_L:        Key.lalt
+  of XK_Alt_R:        Key.ralt
+  of XK_Super_L:      Key.lsystem
+  of XK_Super_R:      Key.rsystem
+  of XK_Menu:         Key.menu
+  of XK_Escape:       Key.escape
+  of XK_semicolon:    Key.semicolon
+  of XK_slash:        Key.slash
+  of XK_equal:        Key.equal
+  of XK_minus:        Key.minus
+  of XK_bracketleft:  Key.lbracket
+  of XK_bracketright: Key.rbracket
+  of XK_comma:        Key.comma
+  of XK_period:       Key.dot
+  of XK_apostrophe:   Key.quote
+  of XK_backslash:    Key.backslash
+  of XK_grave:        Key.tilde
+  of XK_space:        Key.space
+  of XK_Return:       Key.enter
+  of XK_KP_Enter:     Key.enter
+  of XK_BackSpace:    Key.backspace
+  of XK_Tab:          Key.tab
+  of XK_Prior:        Key.page_up
+  of XK_Next:         Key.page_down
+  of XK_End:          Key.End
+  of XK_Home:         Key.home
+  of XK_Insert:       Key.insert
+  of XK_Delete:       Key.del
+  of XK_KP_Add:       Key.add
+  of XK_KP_Subtract:  Key.subtract
+  of XK_KP_Multiply:  Key.multiply
+  of XK_KP_Divide:    Key.divide
+  of XK_Caps_Lock:    Key.capsLock
+  of XK_Num_Lock:     Key.numLock
+  of XK_Scroll_Lock:  Key.scrollLock
+  of XK_Print:        Key.printScreen
+  of XK_KP_Separator: Key.npadDot
+  of XK_Pause:        Key.pause
+  of XK_F1:           Key.f1
+  of XK_F2:           Key.f2
+  of XK_F3:           Key.f3
+  of XK_F4:           Key.f4
+  of XK_F5:           Key.f5
+  of XK_F6:           Key.f6
+  of XK_F7:           Key.f7
+  of XK_F8:           Key.f8
+  of XK_F9:           Key.f9
+  of XK_F10:          Key.f10
+  of XK_F11:          Key.f11
+  of XK_F12:          Key.f12
+  of XK_F13:          Key.f13
+  of XK_F14:          Key.f14
+  of XK_F15:          Key.f15
+  of XK_Left:         Key.left
+  of XK_Right:        Key.right
+  of XK_Up:           Key.up
+  of XK_Down:         Key.down
+  of XK_KP_Insert:    Key.npad0
+  of XK_KP_End:       Key.npad1
+  of XK_KP_Down:      Key.npad2
+  of XK_KP_Page_Down: Key.npad3
+  of XK_KP_Left:      Key.npad4
+  of XK_KP_Begin:     Key.npad5
+  of XK_KP_Right:     Key.npad6
+  of XK_KP_Home:      Key.npad7
+  of XK_KP_Up:        Key.npad8
+  of XK_KP_Page_Up:   Key.npad9
+  of XK_a:            Key.a
+  of XK_b:            Key.b
+  of XK_c:            Key.c
+  of XK_d:            Key.d
+  of XK_e:            Key.e
+  of XK_f:            Key.f
+  of XK_g:            Key.g
+  of XK_h:            Key.h
+  of XK_i:            Key.i
+  of XK_j:            Key.j
+  of XK_k:            Key.k
+  of XK_l:            Key.l
+  of XK_m:            Key.m
+  of XK_n:            Key.n
+  of XK_o:            Key.o
+  of XK_p:            Key.p
+  of XK_q:            Key.q
+  of XK_r:            Key.r
+  of XK_s:            Key.s
+  of XK_t:            Key.t
+  of XK_u:            Key.u
+  of XK_v:            Key.v
+  of XK_w:            Key.w
+  of XK_x:            Key.x
+  of XK_y:            Key.y
+  of XK_z:            Key.z
+  of XK_0:            Key.n0
+  of XK_1:            Key.n1
+  of XK_2:            Key.n2
+  of XK_3:            Key.n3
+  of XK_4:            Key.n4
+  of XK_5:            Key.n5
+  of XK_6:            Key.n6
+  of XK_7:            Key.n7
+  of XK_8:            Key.n8
+  of XK_9:            Key.n9
   else:               Key.unknown
 
 proc modifiersFromPressedKeys(keys: set[Key]): set[ModifierKey] =
@@ -732,7 +732,7 @@ method `pos=`*(window: WindowX11, v: IVec2) =
   discard window.globals.display.XMoveWindow(window.handle, v.x.cint, v.y.cint)
 
 method reposition*(window: WindowX11, v: PopupPlacement) =
-  procCall window.Window.reposition(v)
+  procCall anyWindow.Window(window).reposition(v)
   if not window.isPopup:
     return
 
@@ -753,7 +753,7 @@ method reposition*(window: WindowX11, v: PopupPlacement) =
   window.pos = rect.pos
 
 
-proc setX11Cursor(window: WindowX11, v: Cursor) =
+proc setX11Cursor(window: WindowX11, v: anyWindow.Cursor) =
   if window.xCursor != 0:
     discard window.globals.display.XFreeCursor(window.xCursor)
     window.xCursor = 0
@@ -761,18 +761,18 @@ proc setX11Cursor(window: WindowX11, v: Cursor) =
   case v.kind
   of builtin:
     case v.builtin
-    of BuiltinCursor.arrow:           window.xcursor = window.globals.display.XCreateFontCursor(XcLeftPtr)
-    of BuiltinCursor.arrowUp:         window.xcursor = window.globals.display.XCreateFontCursor(XcCenterPtr)
-    of BuiltinCursor.arrowRight:      window.xcursor = window.globals.display.XCreateFontCursor(XcRightPtr)
-    of BuiltinCursor.wait:            window.xcursor = window.globals.display.XCreateFontCursor(XcWatch)
-    of BuiltinCursor.arrowWait:       window.xcursor = window.globals.display.XCreateFontCursor(XcWatch) #! no needed cursor
-    of BuiltinCursor.pointingHand:    window.xcursor = window.globals.display.XCreateFontCursor(XcHand1)
-    of BuiltinCursor.grab:            window.xcursor = window.globals.display.XCreateFontCursor(XcHand2)
-    of BuiltinCursor.text:            window.xcursor = window.globals.display.XCreateFontCursor(XcXterm)
-    of BuiltinCursor.cross:           window.xcursor = window.globals.display.XCreateFontCursor(XcTCross)
-    of BuiltinCursor.sizeAll:         window.xcursor = window.globals.display.XCreateFontCursor(XcFleur)
-    of BuiltinCursor.sizeVertical:    window.xcursor = window.globals.display.XCreateFontCursor(XcSb_v_doubleArrow)
-    of BuiltinCursor.sizeHorizontal:  window.xcursor = window.globals.display.XCreateFontCursor(XcSb_h_doubleArrow)
+    of BuiltinCursor.arrow:           window.xcursor = window.globals.display.XCreateFontCursor(XC_left_ptr)
+    of BuiltinCursor.arrowUp:         window.xcursor = window.globals.display.XCreateFontCursor(XC_center_ptr)
+    of BuiltinCursor.arrowRight:      window.xcursor = window.globals.display.XCreateFontCursor(XC_right_ptr)
+    of BuiltinCursor.wait:            window.xcursor = window.globals.display.XCreateFontCursor(XC_watch)
+    of BuiltinCursor.arrowWait:       window.xcursor = window.globals.display.XCreateFontCursor(XC_watch) #! no needed cursor
+    of BuiltinCursor.pointingHand:    window.xcursor = window.globals.display.XCreateFontCursor(XC_hand1)
+    of BuiltinCursor.grab:            window.xcursor = window.globals.display.XCreateFontCursor(XC_hand2)
+    of BuiltinCursor.text:            window.xcursor = window.globals.display.XCreateFontCursor(XC_xterm)
+    of BuiltinCursor.cross:           window.xcursor = window.globals.display.XCreateFontCursor(XC_tcross)
+    of BuiltinCursor.sizeAll:         window.xcursor = window.globals.display.XCreateFontCursor(XC_fleur)
+    of BuiltinCursor.sizeVertical:    window.xcursor = window.globals.display.XCreateFontCursor(XC_sb_v_double_arrow)
+    of BuiltinCursor.sizeHorizontal:  window.xcursor = window.globals.display.XCreateFontCursor(XC_sb_h_double_arrow)
     of BuiltinCursor.sizeTopLeft:     window.xcursor = window.globals.display.XCreateFontCursor(XC_ul_angle)
     of BuiltinCursor.sizeTopRight:    window.xcursor = window.globals.display.XCreateFontCursor(XC_ur_angle)
     of BuiltinCursor.sizeBottomLeft:  window.xcursor = window.globals.display.XCreateFontCursor(XC_ll_angle)
@@ -788,7 +788,7 @@ proc setX11Cursor(window: WindowX11, v: Cursor) =
 
   of image:
     if v.image.pixels.size.x * v.image.pixels.size.y == 0:
-      window.cursor = Cursor(kind: builtin, builtin: hided)
+      window.cursor = anyWindow.Cursor(kind: builtin, builtin: hided)
       return
 
     let sourceFormat = v.image.pixels.format  # to convert pixels back later
@@ -818,7 +818,7 @@ proc setX11Cursor(window: WindowX11, v: Cursor) =
 proc setTemporaryCursor(window: WindowX11, v: BuiltinCursor) =
   if window.temporaryCursor.isSome and window.temporaryCursor.get == v: return
   window.temporaryCursor = some v
-  window.setX11Cursor(Cursor(kind: builtin, builtin: v))
+  window.setX11Cursor(anyWindow.Cursor(kind: builtin, builtin: v))
 
 proc clearTemporaryCursor(window: WindowX11) =
   if window.temporaryCursor.isNone: return
@@ -826,7 +826,7 @@ proc clearTemporaryCursor(window: WindowX11) =
   window.setX11Cursor(window.m_cursor)
 
 
-method `cursor=`*(window: WindowX11, v: Cursor) =
+method `cursor=`*(window: WindowX11, v: anyWindow.Cursor) =
   if v.kind == builtin and window.cursor.kind == builtin and v.builtin == window.cursor.builtin: return
   if window.temporaryCursor.isNone:
     window.setX11Cursor(v)
@@ -1084,7 +1084,7 @@ method showWindowMenu*(window: WindowX11, pos: Option[Vec2]) =
 
 
 method setInputRegion*(window: WindowX11, pos, size: Vec2) =
-  procCall window.Window.setInputRegion(pos, size)
+  procCall anyWindow.Window(window).setInputRegion(pos, size)
   # todo: use XShape to cut window input region
 
 

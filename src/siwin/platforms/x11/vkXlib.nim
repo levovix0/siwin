@@ -1,6 +1,5 @@
 import std/dynlib
 import ../../siwindefs
-import x11/x
 import ./x11api
 
 # Vulkan non-dispatchable handles are always 64 bits.

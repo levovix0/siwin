@@ -1,8 +1,8 @@
 import std/[os, tables, posix, times, monotimes]
 import ../../[siwindefs]
 import ../any/[window, timeutils]
-import x11/x except Window
 import ./x11api
+import ./x11api as x
 
 type
   WmForFramelessKind* {.pure.} = enum

@@ -4,8 +4,7 @@ import siwin
 
 when defined(linux) or defined(bsd):
   import std/importutils
-  import x11/xlib
-  import x11/x except Window
+  import siwin/platforms/x11/x11api
   import siwin/platforms/any/window as anyWindow
   import siwin/platforms/wayland/protocol
   import siwin/platforms/wayland/window as waylandWindow
@@ -23,10 +22,10 @@ type CloseMode = enum
   manualClose
   compositorTitlebarClose
 
-proc safeClose(window: Window) =
+proc safeClose(window: anyWindow.Window) =
   close(window)
 
-proc requestCompositorClose(window: Window): bool =
+proc requestCompositorClose(window: anyWindow.Window): bool =
   when defined(linux) or defined(bsd):
     if window of x11Window.WindowX11:
       let
@@ -65,7 +64,7 @@ proc requestCompositorClose(window: Window): bool =
       return true
   false
 
-proc nativeResourcesReleased(window: Window): bool =
+proc nativeResourcesReleased(window: anyWindow.Window): bool =
   when defined(linux) or defined(bsd):
     if window of x11Window.WindowX11:
       return x11Window.nativeWindowHandle(x11Window.WindowX11(window)) == 0
@@ -98,7 +97,7 @@ proc runCloseDirection(
     if win2.opened:
       safeClose(win2)
 
-  proc closeRequestedWindow(window: Window) =
+  proc closeRequestedWindow(window: anyWindow.Window) =
     case closeMode
     of CloseMode.manualClose:
       safeClose(window)

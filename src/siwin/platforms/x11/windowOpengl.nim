@@ -1,11 +1,10 @@
 import std/importutils
 import vmath
-import x11/x except Window
 import ../any/window as anyWindow
 import ./[window {.all.}, glx, siwinGlobals, x11api, xrender]
 import ../any/windowUtils
 
-privateAccess Window
+privateAccess anyWindow.Window
 privateAccess WindowX11
 
 type

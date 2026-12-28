@@ -1,11 +1,10 @@
 import std/[importutils, tables]
 import vmath
-import x11/x except Window
 import ../../[siwindefs]
 import ../any/window as anyWindow
 import ./[window {.all.}, vkXlib, siwinGlobals, x11api]
 
-privateAccess Window
+privateAccess anyWindow.Window
 privateAccess WindowX11
 
 type

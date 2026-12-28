@@ -89,8 +89,7 @@ when eventLoopIntegrationSupported:
     proc threadCpuTime(): float64 = cpuTime()
 
   when defined(linux) or defined(bsd):
-    import x11/x except Window
-    import x11/xlib
+    import siwin/platforms/x11/x11api
     import siwin/platforms/x11/window as x11Window
 
   when (defined(linux) or defined(bsd)) and not defined(android):

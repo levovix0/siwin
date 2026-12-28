@@ -1,15 +1,15 @@
-import pkg/x11/x except Window
 import pkg/[vmath]
 import ../../[siwindefs]
-import ../any/window
+import ../any/window as anyWindow
 import ./[glx, siwinGlobals, window]
 import ./x11api
+import ./x11api as x
 
 static: discard XSyncCounter 0  # so ./window is considered used (it is needed for siwin_x11_dispatch_window_event definition)
 
 type
   InvisibleOpenglWindowX11* = ref InvisibleOpenglWindowX11Obj
-  InvisibleOpenglWindowX11Obj = object of Window
+  InvisibleOpenglWindowX11Obj = object of anyWindow.Window
     globals: SiwinGlobalsX11
     handle: x.Window
     ctx: GlxContext

@@ -2,7 +2,7 @@ when defined(linux) or defined(bsd):
   import unittest
 
   import pkg/vmath
-  import x11/xutil
+  import siwin/platforms/x11/x11api
   import siwin/platforms/x11/window
 
   suite "X11 window size hints":

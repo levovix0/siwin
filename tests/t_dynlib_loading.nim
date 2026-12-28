@@ -51,7 +51,7 @@ suite "optional dynamic library declarations":
     check $cast[cstring](buffer.addr) == "siwin 7"
 
 when defined(linux) or defined(bsd):
-  import x11/[xlib, xutil]
+  import siwin/platforms/x11/x11api
   import siwin/platforms/x11/[siwinGlobals, window, glx]
   import siwin/platforms/wayland/egl {.all.}
   import siwin/platforms/wayland/libwayland

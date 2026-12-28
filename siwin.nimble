@@ -10,18 +10,12 @@ requires "vmath >= 3.0.0"
 
 # note: require platform dependencies only if it is the platform on which userprogrammer works.
 #       ask a userprogrammer to install specific platform dependencies if cross compiling.
-when defined(linux) or defined(bsd):
-  requires "x11 >= 1.1"
 
 when defined(windows):
-  requires "winim >= 3.6"
-
-when defined(android):
-  requires "jnim >= 0.5.2"
-  requires "https://github.com/yglukhov/android"
+  requires "winim >= 3.6"  # todo: integrate part of winim used by siwin (full winim dependency is HUGE)
 
 when defined(macosx):
-  requires "darwin#30d16cf0983124057a57553a0f1f9fd5df525f84"
+  requires "darwin#30d16cf0983124057a57553a0f1f9fd5df525f84"  # todo: integrate this into siwin also, for symmetry
 
 feature "siwin_examples":
   requires "opengl"
@@ -37,7 +31,8 @@ feature "siwin_examples_opengl_es":
 feature "android":
   requires "https://github.com/levovix0/dali"
   requires "https://github.com/levovix0/marco >= 0.1.2"
-  requires "jnim"
+  requires "jnim >= 0.5.2"
+  requires "https://github.com/yglukhov/android"
 
 
 when fileExists("src/siwin/build_utils/tasks.nim"):
