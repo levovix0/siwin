@@ -40,14 +40,14 @@ task testBindings, "build and run tests/et_bindings with static and dynamic siwi
     exec "./tests/et_bindings.exe"
 
 
-task testUseLib, "build and run tests/t_opengl using dynamic linking to siwin":
+task testUseLib, "build and run tests/v_opengl using dynamic linking to siwin":
   const dynlibName =
     when defined(windows): "siwin.dll"
     elif defined(macosx): "siwin.dynlib"
     else: "libsiwin.so"
 
   
-  exec "nim c --experimental:vtables -d:siwin_use_lib:on --passl:bindings/" & dynlibName & " -r tests/t_opengl.nim"
+  exec "nim c --experimental:vtables -d:siwin_use_lib:on --passl:bindings/" & dynlibName & " -r tests/v_opengl.nim"
 
 
 
@@ -60,17 +60,21 @@ task installTestDeps, "install test dependencies":
 
 
 const testTargets = [
-  "t_opengl_es", "t_opengl", "t_swrendering", "t_multiwindow", "t_vulkan",
-  "t_uikit_input",
-  "t_offscreen", "t_macos_live_resize", "t_macos_text_input", "t_event_loop", "t_x11_size_hints",
-  "t_frame_presentation", "tpopup_api", "t_dynlib_loading", "t_winapi_api",
+  "t_swrendering", "t_multiwindow", "t_vulkan", "t_uikit_input",
+  "t_macos_live_resize", "t_macos_text_input", "t_event_loop", "t_x11_size_hints",
+  "t_frame_presentation", "t_popup_api", "t_dynlib_loading", "t_winapi_api",
+]
+
+# visual tests: open windows and are meant to be checked by a human
+const visualTestTargets = [
+  "v_opengl", "v_offscreen", "v_opengl_es", "v_swrendering", "v_idleinhibitor",
 ]
 
 proc shouldSkipTarget(target, args: string): bool =
   let targetingMacos =
     (when defined(macosx): true else: false) or
     args.contains("--os:macosx")
-  targetingMacos and target in ["t_opengl", "t_opengl_es"]
+  targetingMacos and target in ["v_opengl", "v_opengl_es"]
 
 proc runTests(args: string, envPrefix = "") =
   withDir "tests":
@@ -108,6 +112,14 @@ proc runTestsForSession(args: string) =
 
 task test, "test":
   runTestsForSession("")
+
+task testVisual, "run visual tests (open windows, check by eye)":
+  withDir "tests":
+    for target in visualTestTargets:
+      if shouldSkipTarget(target, ""):
+        echo "Skipping ", target, " on macOS"
+        continue
+      exec "nim c --hints:off -r " & target
 
 task testRefc, "test with --mm:refc":
   runTests "--mm:refc"
