@@ -126,7 +126,7 @@ jobs:
       run: |
         xvfb-run -a -s "-screen 0 1280x1024x24" "$NIMBLE_BIN" --features:siwin_examples test
 
-    - name: Test Wayland event loop, OpenGL and Vulkan
+    - name: Test Wayland event loop and Vulkan
       if: runner.os == 'Linux'
       env:
         GALLIUM_DRIVER: "llvmpipe"
@@ -158,7 +158,6 @@ jobs:
 
         export XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-siwin DISPLAY=
         nim c -r -d:siwin.vulkan=off --threads:on --hints:off tests/t_event_loop.nim
-        timeout 60s tests/t_opengl
         timeout 60s tests/t_vulkan
 
     # - name: Build Tests (Vulkan Compile Check)

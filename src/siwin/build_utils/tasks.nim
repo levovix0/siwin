@@ -65,7 +65,7 @@ const testTargets = [
   "t_frame_presentation", "t_popup_api", "t_dynlib_loading", "t_winapi_api",
 ]
 
-# visual tests: open windows and are meant to be checked by a human
+# never add these to testTargets, visual tests must not run in CI
 const visualTestTargets = [
   "v_opengl", "v_offscreen", "v_opengl_es", "v_swrendering", "v_idleinhibitor",
 ]
