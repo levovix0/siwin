@@ -1,3 +1,4 @@
+import std/dynlib
 import winapi
 
 const vkDLL =
@@ -52,9 +53,22 @@ type
     pAllocator: pointer
   ) {.cdecl, stdcall, raises: [].}
 
+  VkGetInstanceProcAddr = proc(
+    instance: pointer,
+    procName: cstring
+  ): pointer {.stdcall, raises: [], gcsafe.}
 
-{.push, cdecl, stdcall, dynlib: vkDLL, importc.}
+var getInstanceProcAddr: VkGetInstanceProcAddr
 
-proc vkGetInstanceProcAddr*(instance: pointer, procName: cstring): pointer
+proc requireVulkanWin32*() =
+  ## Loads Vulkan on first use, so programs still start on PCs without it.
+  if getInstanceProcAddr != nil: return
+  let library = loadLib(vkDLL)
+  if library != nil:
+    getInstanceProcAddr = cast[VkGetInstanceProcAddr](library.symAddr("vkGetInstanceProcAddr"))
+  if getInstanceProcAddr == nil:
+    raise OSError.newException("Vulkan loader is not available")
 
-{.pop.}
+proc vkGetInstanceProcAddr*(instance: pointer, procName: cstring): pointer =
+  requireVulkanWin32()
+  getInstanceProcAddr(instance, procName)

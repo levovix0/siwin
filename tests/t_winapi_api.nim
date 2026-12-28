@@ -1,11 +1,26 @@
 when defined(windows):
-  import std/unittest
+  import std/[dynlib, unittest]
 
   import vmath
   import siwin/platforms/any/window as anyWindow
   import siwin/platforms/winapi/window
   import siwin/platforms/winapi/windowOpengl
+  import siwin/platforms/winapi/windowVulkan
   import siwin/platforms/winapi/winapi
+
+  suite "optional Vulkan loader":
+    test "Vulkan loads only when a Vulkan window needs it":
+      # Referencing the constructor must not load Vulkan at startup.
+      let createWindow = newVulkanWindowWinapi
+      check createWindow != nil
+      check GetModuleHandle("vulkan-1.dll") == 0
+
+      let loader = loadLib("vulkan-1.dll")
+      if loader == nil:
+        expect OSError:
+          discard newVulkanWindowWinapi(nil)
+      else:
+        loader.unloadLib()
 
   suite "Win32 native window access":
     test "software windows expose native handles":

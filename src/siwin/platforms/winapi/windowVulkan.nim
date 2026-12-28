@@ -34,6 +34,7 @@ proc initWindowWinapiVulkan(
   fullscreen, frameless, transparent: bool,
   globals: SiwinGlobalsWinapi,
 ) =
+  requireVulkanWin32()
   window.initWindow(
     size, screen, fullscreen, frameless, transparent, woClassName, globals,
   )
