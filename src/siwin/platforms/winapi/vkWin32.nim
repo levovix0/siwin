@@ -53,22 +53,21 @@ type
     pAllocator: pointer
   ) {.cdecl, stdcall, raises: [].}
 
-  VkGetInstanceProcAddr = proc(
-    instance: pointer,
-    procName: cstring
-  ): pointer {.stdcall, raises: [], gcsafe.}
 
-var getInstanceProcAddr: VkGetInstanceProcAddr
+var getInstanceProcAddr: proc(
+  instance: pointer,
+  procName: cstring
+): pointer {.stdcall, raises: [], gcsafe.}
 
-proc requireVulkanWin32*() =
-  ## Loads Vulkan on first use, so programs still start on PCs without it.
+
+proc initVkWin32() =
   if getInstanceProcAddr != nil: return
   let library = loadLib(vkDLL)
   if library != nil:
-    getInstanceProcAddr = cast[VkGetInstanceProcAddr](library.symAddr("vkGetInstanceProcAddr"))
+    getInstanceProcAddr = cast[typeof(getInstanceProcAddr)](library.symAddr("vkGetInstanceProcAddr"))
   if getInstanceProcAddr == nil:
     raise OSError.newException("Vulkan loader is not available")
 
 proc vkGetInstanceProcAddr*(instance: pointer, procName: cstring): pointer =
-  requireVulkanWin32()
+  initVkWin32()
   getInstanceProcAddr(instance, procName)
