@@ -27,8 +27,10 @@ let
   # The Xlib/XCB bridge is only needed by callers using XCB surfaces.
   libX11XcbHandle* = loadLibPattern(when defined(macosx): "libX11-xcb.(dylib|so)" else: "libX11-xcb.so(|.1)")
 
+
 siwin_loadDynlibIfExists libX11XcbHandle:
   proc XGetXCBConnection*(display: PDisplay): pointer {.raises: [].}
+
 
 proc x11XcbAvailable*(): bool =
   XGetXCBConnection != nil
@@ -39,211 +41,222 @@ proc x11XcbConnection*(display: PDisplay): pointer =
   if display != nil and x11XcbAvailable():
     result = XGetXCBConnection(display)
 
+
 siwin_loadDynlibIfExists libX11Handle:
-  proc XChangeProperty*(
-    para1: PDisplay,
-    para2: Window,
-    para3: Atom,
-    para4: Atom,
-    para5: cint,
-    para6: cint,
-    para7: Pcuchar,
-    para8: cint,
-  ): cint {.raises: [].}
-  proc XCloseDisplay*(para1: PDisplay): cint {.raises: [].}
-  proc XCloseIM*(para1: XIM): Status {.varargs, raises: [].}
-  proc XConnectionNumber*(para1: PDisplay): cint {.raises: [].}
-  proc XConvertSelection*(
-    para1: PDisplay, para2: Atom, para3: Atom, para4: Atom, para5: Window, para6: Time
-  ): cint {.raises: [].}
-  proc XCreateBitmapFromData*(
-    para1: PDisplay, para2: Drawable, para3: cstring, para4: cuint, para5: cuint
-  ): Pixmap {.raises: [].}
-  proc XCreateColormap*(
-    para1: PDisplay, para2: Window, para3: PVisual, para4: cint
-  ): Colormap {.raises: [].}
-  proc XCreateFontCursor*(para1: PDisplay, para2: cuint): Cursor {.raises: [].}
-  proc XCreateGC*(
-    para1: PDisplay, para2: Drawable, para3: culong, para4: PXGCValues
-  ): GC {.raises: [].}
-  proc XCreateIC*(para1: XIM): XIC {.varargs, raises: [].}
-  proc XCreatePixmap*(
-    para1: PDisplay, para2: Drawable, para3: cuint, para4: cuint, para5: cuint
-  ): Pixmap {.raises: [].}
-  proc XCreatePixmapCursor*(
-    para1: PDisplay,
-    para2: Pixmap,
-    para3: Pixmap,
-    para4: PXColor,
-    para5: PXColor,
-    para6: cuint,
-    para7: cuint,
-  ): Cursor {.raises: [].}
+  proc XOpenDisplay*(display_name: cstring): PDisplay {.raises: [].}
+  proc XCloseDisplay*(display: PDisplay): cint {.raises: [].}
+  proc XConnectionNumber*(display: PDisplay): cint {.raises: [].}
+  proc XFlush*(display: PDisplay): cint {.raises: [].}
+  proc XSync*(display: PDisplay, `discard`: XBool): cint {.raises: [].}
+  proc XNextEvent*(display: PDisplay, event_return: PXEvent): cint {.raises: [].}
+  proc XPending*(display: PDisplay): cint {.raises: [].}
+  proc XFree*(data: pointer): cint {.raises: [].}
+
   proc XCreateSimpleWindow*(
-    para1: PDisplay,
-    para2: Window,
-    para3: cint,
-    para4: cint,
-    para5: cuint,
-    para6: cuint,
-    para7: cuint,
-    para8: culong,
-    para9: culong,
+    display: PDisplay,
+    parent: Window,
+    x: cint,
+    y: cint,
+    width: cuint,
+    height: cuint,
+    border_width: cuint,
+    border: culong,
+    background: culong,
   ): Window {.raises: [].}
   proc XCreateWindow*(
-    para1: PDisplay,
-    para2: Window,
-    para3: cint,
-    para4: cint,
-    para5: cuint,
-    para6: cuint,
-    para7: cuint,
-    para8: cint,
-    para9: cuint,
-    para10: PVisual,
-    para11: culong,
-    para12: PXSetWindowAttributes,
+    display: PDisplay,
+    parent: Window,
+    x: cint,
+    y: cint,
+    width: cuint,
+    height: cuint,
+    border_width: cuint,
+    depth: cint,
+    `class`: cuint,
+    visual: PVisual,
+    valuemask: culong,
+    attributes: PXSetWindowAttributes,
   ): Window {.raises: [].}
-  proc XDefineCursor*(para1: PDisplay, para2: Window, para3: Cursor): cint {.raises: [].}
-  proc XDeleteProperty*(para1: PDisplay, para2: Window, para3: Atom): cint {.raises: [].}
-  proc XDestroyIC*(para1: XIC) {.raises: [].}
-  proc XDestroyWindow*(para1: PDisplay, para2: Window): cint {.raises: [].}
-  proc XFlush*(para1: PDisplay): cint {.raises: [].}
-  proc XFree*(para1: pointer): cint {.raises: [].}
-  proc XFreeCursor*(para1: PDisplay, para2: Cursor): cint {.raises: [].}
-  proc XFreeGC*(para1: PDisplay, para2: GC): cint {.raises: [].}
-  proc XFreePixmap*(para1: PDisplay, para2: Pixmap): cint {.raises: [].}
-  proc XGetAtomName*(para1: PDisplay, para2: Atom): cstring {.raises: [].}
-  proc XGetDefault*(para1: PDisplay, para2: cstring, para3: cstring): cstring {.raises: [].}
-  proc XGetGeometry*(
-    para1: PDisplay,
-    para2: Drawable,
-    para3: PWindow,
-    para4: Pcint,
-    para5: Pcint,
-    para6: Pcuint,
-    para7: Pcuint,
-    para8: Pcuint,
-    para9: Pcuint,
-  ): Status {.raises: [].}
-  proc XGetSelectionOwner*(para1: PDisplay, para2: Atom): Window {.raises: [].}
-  proc XGetVisualInfo*(
-    para1: PDisplay, para2: clong, para3: PXVisualInfo, para4: Pcint
-  ): PXVisualInfo {.raises: [].}
-  proc XGetWindowAttributes*(
-    para1: PDisplay, para2: Window, para3: PXWindowAttributes
-  ): Status {.raises: [].}
-  proc XGetWindowProperty*(
-    para1: PDisplay,
-    para2: Window,
-    para3: Atom,
-    para4: clong,
-    para5: clong,
-    para6: XBool,
-    para7: Atom,
-    para8: PAtom,
-    para9: Pcint,
-    para10: Pculong,
-    para11: Pculong,
-    para12: PPcuchar,
-  ): cint {.raises: [].}
-  proc XIconifyWindow*(para1: PDisplay, para2: Window, para3: cint): Status {.raises: [].}
-  proc XInternAtom*(para1: PDisplay, para2: cstring, para3: XBool): Atom {.raises: [].}
-  proc XKeycodeToKeysym*(para1: PDisplay, para2: KeyCode, para3: cint): KeySym {.raises: [].}
-  proc XLookupKeysym*(para1: PXKeyEvent, para2: cint): KeySym {.raises: [].}
-  proc XMapRaised*(para1: PDisplay, para2: Window): cint {.raises: [].}
-  proc XMapWindow*(para1: PDisplay, para2: Window): cint {.raises: [].}
+  proc XDestroyWindow*(display: PDisplay, w: Window): cint {.raises: [].}
+  proc XRootWindow*(display: PDisplay, screen_number: cint): Window {.raises: [].}
+  proc XMapWindow*(display: PDisplay, w: Window): cint {.raises: [].}
+  proc XMapRaised*(display: PDisplay, w: Window): cint {.raises: [].}
+  proc XUnmapWindow*(display: PDisplay, w: Window): cint {.raises: [].}
+  proc XRaiseWindow*(display: PDisplay, w: Window): cint {.raises: [].}
+  proc XIconifyWindow*(display: PDisplay, w: Window, screen_number: cint): Status {.raises: [].}
   proc XMoveWindow*(
-    para1: PDisplay, para2: Window, para3: cint, para4: cint
+    display: PDisplay, w: Window, x: cint, y: cint
   ): cint {.raises: [].}
-  proc XNextEvent*(para1: PDisplay, para2: PXEvent): cint {.raises: [].}
-  proc XOpenDisplay*(para1: cstring): PDisplay {.raises: [].}
-  proc XOpenIM*(
-    para1: PDisplay, para2: PXrmHashBucketRec, para3: cstring, para4: cstring
-  ): XIM {.raises: [].}
-  proc XPending*(para1: PDisplay): cint {.raises: [].}
-  proc XPutImage*(
-    para1: PDisplay,
-    para2: Drawable,
-    para3: GC,
-    para4: PXImage,
-    para5: cint,
-    para6: cint,
-    para7: cint,
-    para8: cint,
-    para9: cuint,
-    para10: cuint,
-  ): cint {.raises: [].}
-  proc XQueryKeymap*(para1: PDisplay, para2: chararr32): cint {.raises: [].}
-  proc XQueryPointer*(
-    para1: PDisplay,
-    para2: Window,
-    para3: PWindow,
-    para4: PWindow,
-    para5: Pcint,
-    para6: Pcint,
-    para7: Pcint,
-    para8: Pcint,
-    para9: Pcuint,
-  ): XBool {.raises: [].}
-  proc XRaiseWindow*(para1: PDisplay, para2: Window): cint {.raises: [].}
   proc XResizeWindow*(
-    para1: PDisplay, para2: Window, para3: cuint, para4: cuint
+    display: PDisplay, w: Window, width: cuint, height: cuint
   ): cint {.raises: [].}
-  proc XRootWindow*(para1: PDisplay, para2: cint): Window {.raises: [].}
-  proc XSelectInput*(para1: PDisplay, para2: Window, para3: clong): cint {.raises: [].}
-  proc XSendEvent*(
-    para1: PDisplay, para2: Window, para3: XBool, para4: clong, para5: PXEvent
+
+  proc XGetWindowAttributes*(
+    display: PDisplay, w: Window, window_attributes_return: PXWindowAttributes
   ): Status {.raises: [].}
-  proc XSetICFocus*(para1: XIC) {.raises: [].}
-  proc XSetSelectionOwner*(
-    para1: PDisplay, para2: Atom, para3: Window, para4: Time
-  ): cint {.raises: [].}
-  proc XSetTransientForHint*(para1: PDisplay, para2: Window, para3: Window): cint {.raises: [].}
-  proc XSetWMProtocols*(
-    para1: PDisplay, para2: Window, para3: PAtom, para4: cint
+  proc XGetGeometry*(
+    display: PDisplay,
+    d: Drawable,
+    root_return: PWindow,
+    x_return: Pcint,
+    y_return: Pcint,
+    width_return: Pcuint,
+    height_return: Pcuint,
+    border_width_return: Pcuint,
+    depth_return: Pcuint,
   ): Status {.raises: [].}
-  proc XSync*(para1: PDisplay, para2: XBool): cint {.raises: [].}
   proc XTranslateCoordinates*(
-    para1: PDisplay,
-    para2: Window,
-    para3: Window,
-    para4: cint,
-    para5: cint,
-    para6: Pcint,
-    para7: Pcint,
-    para8: PWindow,
+    display: PDisplay,
+    src_w: Window,
+    dest_w: Window,
+    src_x: cint,
+    src_y: cint,
+    dest_x_return: Pcint,
+    dest_y_return: Pcint,
+    child_return: PWindow,
   ): XBool {.raises: [].}
-  proc XUngrabPointer*(para1: PDisplay, para2: Time): cint {.raises: [].}
-  proc XUnmapWindow*(para1: PDisplay, para2: Window): cint {.raises: [].}
-  proc XUnsetICFocus*(para1: XIC) {.raises: [].}
-  proc XVisualIDFromVisual*(para1: PVisual): VisualID {.raises: [].}
-  proc Xutf8LookupString*(
-    para1: XIC,
-    para2: PXKeyPressedEvent,
-    para3: cstring,
-    para4: cint,
-    para5: PKeySym,
-    para6: PStatus,
-  ): cint {.raises: [].}
-  proc XGetNormalHints*(para1: PDisplay, para2: Window, para3: PXSizeHints): Status {.raises: [].}
-  proc XMatchVisualInfo*(
-    para1: PDisplay, para2: cint, para3: cint, para4: cint, para5: PXVisualInfo
+  proc XSelectInput*(display: PDisplay, w: Window, event_mask: clong): cint {.raises: [].}
+  proc XSendEvent*(
+    display: PDisplay, w: Window, propagate: XBool, event_mask: clong, event_send: PXEvent
   ): Status {.raises: [].}
-  proc XSetClassHint*(para1: PDisplay, para2: Window, para3: PXClassHint): cint {.raises: [].}
-  proc XSetNormalHints*(para1: PDisplay, para2: Window, para3: PXSizeHints): cint {.raises: [].}
-  proc XSetWMHints*(para1: PDisplay, para2: Window, para3: PXWMHints): cint {.raises: [].}
+
+  proc XInternAtom*(display: PDisplay, atom_name: cstring, only_if_exists: XBool): Atom {.raises: [].}
+  proc XGetAtomName*(display: PDisplay, atom: Atom): cstring {.raises: [].}
+  proc XChangeProperty*(
+    display: PDisplay,
+    w: Window,
+    property: Atom,
+    `type`: Atom,
+    format: cint,
+    mode: cint,
+    data: Pcuchar,
+    nelements: cint,
+  ): cint {.raises: [].}
+  proc XDeleteProperty*(display: PDisplay, w: Window, property: Atom): cint {.raises: [].}
+  proc XGetWindowProperty*(
+    display: PDisplay,
+    w: Window,
+    property: Atom,
+    long_offset: clong,
+    long_length: clong,
+    delete: XBool,
+    req_type: Atom,
+    actual_type_return: PAtom,
+    actual_format_return: Pcint,
+    nitems_return: Pculong,
+    bytes_after_return: Pculong,
+    prop_return: PPcuchar,
+  ): cint {.raises: [].}
+  proc XGetSelectionOwner*(display: PDisplay, selection: Atom): Window {.raises: [].}
+  proc XSetSelectionOwner*(
+    display: PDisplay, selection: Atom, owner: Window, time: Time
+  ): cint {.raises: [].}
+  proc XConvertSelection*(
+    display: PDisplay, selection: Atom, target: Atom, property: Atom, requestor: Window, time: Time
+  ): cint {.raises: [].}
+
+  proc XCreateGC*(
+    display: PDisplay, d: Drawable, valuemask: culong, values: PXGCValues
+  ): GC {.raises: [].}
+  proc XFreeGC*(display: PDisplay, gc: GC): cint {.raises: [].}
+  proc XCreatePixmap*(
+    display: PDisplay, d: Drawable, width: cuint, height: cuint, depth: cuint
+  ): Pixmap {.raises: [].}
+  proc XFreePixmap*(display: PDisplay, pixmap: Pixmap): cint {.raises: [].}
+  proc XCreateBitmapFromData*(
+    display: PDisplay, d: Drawable, data: cstring, width: cuint, height: cuint
+  ): Pixmap {.raises: [].}
+  proc XCreateColormap*(
+    display: PDisplay, w: Window, visual: PVisual, alloc: cint
+  ): Colormap {.raises: [].}
+  proc XPutImage*(
+    display: PDisplay,
+    d: Drawable,
+    gc: GC,
+    image: PXImage,
+    src_x: cint,
+    src_y: cint,
+    dest_x: cint,
+    dest_y: cint,
+    width: cuint,
+    height: cuint,
+  ): cint {.raises: [].}
+
+  proc XCreateFontCursor*(display: PDisplay, shape: cuint): Cursor {.raises: [].}
+  proc XCreatePixmapCursor*(
+    display: PDisplay,
+    source: Pixmap,
+    mask: Pixmap,
+    foreground_color: PXColor,
+    background_color: PXColor,
+    x: cuint,
+    y: cuint,
+  ): Cursor {.raises: [].}
+  proc XFreeCursor*(display: PDisplay, cursor: Cursor): cint {.raises: [].}
+  proc XDefineCursor*(display: PDisplay, w: Window, cursor: Cursor): cint {.raises: [].}
+
+  proc XQueryKeymap*(display: PDisplay, keys_return: chararr32): cint {.raises: [].}
+  proc XKeycodeToKeysym*(display: PDisplay, keycode: KeyCode, index: cint): KeySym {.raises: [].}
+  proc XLookupKeysym*(key_event: PXKeyEvent, index: cint): KeySym {.raises: [].}
+  proc XQueryPointer*(
+    display: PDisplay,
+    w: Window,
+    root_return: PWindow,
+    child_return: PWindow,
+    root_x_return: Pcint,
+    root_y_return: Pcint,
+    win_x_return: Pcint,
+    win_y_return: Pcint,
+    mask_return: Pcuint,
+  ): XBool {.raises: [].}
+  proc XUngrabPointer*(display: PDisplay, time: Time): cint {.raises: [].}
+
+  proc XOpenIM*(
+    dpy: PDisplay, rdb: PXrmHashBucketRec, res_name: cstring, res_class: cstring
+  ): XIM {.raises: [].}
+  proc XCloseIM*(im: XIM): Status {.varargs, raises: [].}
+  proc XCreateIC*(im: XIM): XIC {.varargs, raises: [].}
+  proc XDestroyIC*(ic: XIC) {.raises: [].}
+  proc XSetICFocus*(ic: XIC) {.raises: [].}
+  proc XUnsetICFocus*(ic: XIC) {.raises: [].}
+  proc Xutf8LookupString*(
+    ic: XIC,
+    event: PXKeyPressedEvent,
+    buffer_return: cstring,
+    bytes_buffer: cint,
+    keysym_return: PKeySym,
+    status_return: PStatus,
+  ): cint {.raises: [].}
+
+  proc XGetVisualInfo*(
+    display: PDisplay, vinfo_mask: clong, vinfo_template: PXVisualInfo, nitems_return: Pcint
+  ): PXVisualInfo {.raises: [].}
+  proc XMatchVisualInfo*(
+    display: PDisplay, screen: cint, depth: cint, `class`: cint, vinfo_return: PXVisualInfo
+  ): Status {.raises: [].}
+  proc XVisualIDFromVisual*(visual: PVisual): VisualID {.raises: [].}
+
+  proc XGetDefault*(display: PDisplay, program: cstring, option: cstring): cstring {.raises: [].}
+  proc XGetNormalHints*(display: PDisplay, w: Window, hints_return: PXSizeHints): Status {.raises: [].}
+  proc XSetNormalHints*(display: PDisplay, w: Window, hints: PXSizeHints): cint {.raises: [].}
+  proc XSetClassHint*(display: PDisplay, w: Window, class_hints: PXClassHint): cint {.raises: [].}
+  proc XSetWMHints*(display: PDisplay, w: Window, wm_hints: PXWMHints): cint {.raises: [].}
+  proc XSetWMProtocols*(
+    display: PDisplay, w: Window, protocols: PAtom, count: cint
+  ): Status {.raises: [].}
+  proc XSetTransientForHint*(display: PDisplay, w: Window, prop_window: Window): cint {.raises: [].}
   proc Xutf8SetWMProperties*(
-    para1: PDisplay,
-    para2: Window,
-    para3: cstring,
-    para4: cstring,
-    para5: PPchar,
-    para6: cint,
-    para7: PXSizeHints,
-    para8: PXWMHints,
-    para9: PXClassHint,
+    display: PDisplay,
+    w: Window,
+    window_name: cstring,
+    icon_name: cstring,
+    argv: PPchar,
+    argc: cint,
+    normal_hints: PXSizeHints,
+    wm_hints: PXWMHints,
+    class_hints: PXClassHint,
   ) {.raises: [].}
+
 
 proc getWindowVisualInfo*(display: PDisplay, window: Drawable): XVisualInfo =
   ## Returns the visual info for an existing X11 window. The Xlib allocation
