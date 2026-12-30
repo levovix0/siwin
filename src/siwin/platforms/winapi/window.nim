@@ -207,6 +207,17 @@ method number*(screen: ScreenWinapi): int32 = 0
 method width*(screen: ScreenWinapi): int32 = GetSystemMetrics(SmCxScreen)
 method height*(screen: ScreenWinapi): int32 = GetSystemMetrics(SmCyScreen)
 
+let getWindowDpi = cast[proc(handle: HWnd): Uint {.stdcall.}](
+  GetProcAddress(GetModuleHandleA("user32.dll"), "GetDpiForWindow")
+)
+
+method uiScale*(window: WindowWinapi): float32 =
+  if getWindowDpi != nil:
+    let dpi = getWindowDpi(window.handle)
+    if dpi != 0:
+      return dpi.float32 / 96'f32
+  1'f32
+
 
 proc `=destroy`(buffer: Buffer) {.siwin_destructor.} =
   if buffer.hdc != 0:
@@ -677,10 +688,14 @@ proc updateWindowState(window: WindowWinapi) =
   window.m_visible = IsWindowVisible(window.handle) != 0
   window.m_resizable = (GetWindowLongW(window.handle, GwlStyle) and WsThickframe) != 0
   
-  var p: WindowPlacement
-  p.length = sizeof(WindowPlacement).int32
-  GetWindowPlacement(window.handle, p.addr)
-  window.m_pos = ivec2(p.rcNormalPosition.left, p.rcNormalPosition.top)
+  if window.isPopup:
+    let rect = window.handle.windowRect()
+    window.m_pos = ivec2(rect.left, rect.top)
+  else:
+    var p: WindowPlacement
+    p.length = sizeof(WindowPlacement).int32
+    GetWindowPlacement(window.handle, p.addr)
+    window.m_pos = ivec2(p.rcNormalPosition.left, p.rcNormalPosition.top)
 
 
 proc dispatchPendingWinapiMessages(): bool =
@@ -1038,8 +1053,8 @@ proc newSoftwareRenderingWindowWinapi*(
 proc setSoftwarePresentEnabled*(window: WindowWinapiSoftwareRendering, enabled: bool) =
   window.softwarePresentEnabled = enabled
 
-method reposition*(window: WindowWinapi, placement: PopupPlacement) =
-  procCall Window(window).reposition(placement)
+method `placement=`*(window: WindowWinapi, placement: PopupPlacement) =
+  procCall Window(window).`placement=`(placement)
   if not window.isPopup or window.closed:
     return
   let parent = WindowWinapi(window.parentWindow())
@@ -1062,12 +1077,11 @@ method reposition*(window: WindowWinapi, placement: PopupPlacement) =
       )
     else:
       (pos: parentPos + placement.popupRelativePos(), size: placement.popupSize())
-  if window.size != geometry.size:
-    window.size = geometry.size
+  if window.handle.SetWindowPos(
+    0, geometry.pos.x, geometry.pos.y, geometry.size.x, geometry.size.y,
+    SwpNoActivate or SwpNoZOrder,
+  ) != 0:
     window.updateClientSize()
-  window.handle.SetWindowPos(
-    0, geometry.pos.x, geometry.pos.y, 0, 0, SwpNoSize or SwpNoActivate or SwpNoZOrder,
-  )
 
 proc newPopupWindowWinapi*(
     parent: WindowWinapi, placement: PopupPlacement, transparent = false, grab = true
@@ -1085,4 +1099,4 @@ proc newPopupWindowWinapi*(
     globals = parent.globals,
   )
   result.initPopupState(parent, placement, grab)
-  result.reposition(placement)
+  result.placement = placement
