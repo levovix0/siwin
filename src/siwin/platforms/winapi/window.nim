@@ -1038,6 +1038,37 @@ proc newSoftwareRenderingWindowWinapi*(
 proc setSoftwarePresentEnabled*(window: WindowWinapiSoftwareRendering, enabled: bool) =
   window.softwarePresentEnabled = enabled
 
+method reposition*(window: WindowWinapi, placement: PopupPlacement) =
+  procCall Window(window).reposition(placement)
+  if not window.isPopup or window.closed:
+    return
+  let parent = WindowWinapi(window.parentWindow())
+  var origin: Point
+  if parent.handle.ClientToScreen(origin.addr) == 0:
+    return
+
+  let
+    parentPos = ivec2(origin.x, origin.y)
+    anchorPos = parentPos + placement.anchorRectPos
+    anchor = Point(x: anchorPos.x, y: anchorPos.y)
+    monitor = MonitorFromPoint(anchor, MonitorDefaultToNearest)
+  var workArea = MonitorInfo(cbSize: MonitorInfo.sizeof.DWord)
+  let geometry =
+    if monitor.GetMonitorInfo(workArea.addr) != 0:
+      let work = workArea.rcWork
+      resolvePopupRect(
+        parentPos, ivec2(work.left, work.top),
+        ivec2(work.right - work.left, work.bottom - work.top), placement,
+      )
+    else:
+      (pos: parentPos + placement.popupRelativePos(), size: placement.popupSize())
+  if window.size != geometry.size:
+    window.size = geometry.size
+    window.updateClientSize()
+  window.handle.SetWindowPos(
+    0, geometry.pos.x, geometry.pos.y, 0, 0, SwpNoSize or SwpNoActivate or SwpNoZOrder,
+  )
+
 proc newPopupWindowWinapi*(
     parent: WindowWinapi, placement: PopupPlacement, transparent = false, grab = true
 ): WindowWinapiSoftwareRendering =
@@ -1054,4 +1085,4 @@ proc newPopupWindowWinapi*(
     globals = parent.globals,
   )
   result.initPopupState(parent, placement, grab)
-  result.pos = parent.pos + placement.popupRelativePos()
+  result.reposition(placement)
