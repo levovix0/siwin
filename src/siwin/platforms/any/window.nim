@@ -195,6 +195,7 @@ type
     pdrParentClosed
 
   PopupPlacement* = object
+    ## Geometry is in backing pixels, with the anchor relative to the parent client area.
     anchorRectPos*: IVec2
     anchorRectSize*: IVec2
     size*: IVec2
