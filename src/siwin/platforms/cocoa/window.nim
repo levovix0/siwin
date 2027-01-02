@@ -297,6 +297,10 @@ proc `=destroy`(window: WindowCocoaObj) {.siwin_destructor.} =
   window.addr[].handle = nil
   let view = window.ownedRenderingView
   window.addr[].ownedRenderingView = nil
+  # The view retains its own reference until it removes the tracking area.
+  if window.trackingArea != nil:
+    window.trackingArea.release()
+    window.addr[].trackingArea = nil
 
   if windows.len > 0:
     var i = 0
@@ -1022,6 +1026,8 @@ proc initWindowCocoaOpengl*(
     window.handle.contentView.frame,
     pixelFormat
   )
+  if pixelFormat != nil:
+    pixelFormat.release()
   window.ownedRenderingView = cast[NSView](view)
   window.openglView.setWantsBestResolutionOpenGLSurface(true)
   window.openglPresentEnabled = true
