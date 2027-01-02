@@ -90,6 +90,7 @@ type
   WindowCocoa* = ref WindowCocoaObj
   WindowCocoaObj* = object of Window
     handle: NsWindow
+    ownedRenderingView: NSView
     backdropContentView: NSView
     backdropViews: seq[NSVisualEffectView]
     trackingArea: NSTrackingArea
@@ -102,7 +103,6 @@ type
     m_canBecomeMainWindow: bool
   
   WindowCocoaSoftwareRendering* = ref object of WindowCocoa
-    softwareView: NSImageView
     softwareImage: NSImage
     softwareRep: NSBitmapImageRep
     softwarePresentEnabled*: bool
@@ -110,19 +110,26 @@ type
       ## presenter, such as a CAMetalLayer, owns the window's visible content.
 
   WindowCocoaOpengl* = ref object of WindowCocoa
-    openglView: NSOpenGLView
     openglPresentEnabled*: bool
       ## Make the GL context current and flush it around each render. Disable it
       ## when another presenter, such as a CAMetalLayer, owns the window's
       ## visible content, so the platform thread skips unused GL flushes.
 
   WindowCocoaMetal* = ref object of WindowCocoa
-    metalView: NSView
 
   ClipboardCocoa* = ref object of Clipboard
 
   ClipboardCocoaDnd* = ref object of Clipboard
     activePasteboard: NSPasteboard
+
+template softwareView(window: WindowCocoaSoftwareRendering): NSImageView =
+  cast[NSImageView](window.ownedRenderingView)
+
+template openglView(window: WindowCocoaOpengl): NSOpenGLView =
+  cast[NSOpenGLView](window.ownedRenderingView)
+
+template metalView(window: WindowCocoaMetal): NSView =
+  window.ownedRenderingView
 
 var cocoaWakeWakers: seq[EventLoopWaker]
 
@@ -288,6 +295,12 @@ proc `=destroy`(window: WindowCocoaObj) {.siwin_destructor.} =
 
   let handle = window.handle
   window.addr[].handle = nil
+  let view = window.ownedRenderingView
+  window.addr[].ownedRenderingView = nil
+  # The view retains its own reference until it removes the tracking area.
+  if window.trackingArea != nil:
+    window.trackingArea.release()
+    window.addr[].trackingArea = nil
 
   if windows.len > 0:
     var i = 0
@@ -303,14 +316,11 @@ proc `=destroy`(window: WindowCocoaObj) {.siwin_destructor.} =
       close handle
     except:
       discard
+  if view != nil:
+    view.release()
 
 proc renderingView(window: WindowCocoa): NSView =
-  if window of WindowCocoaSoftwareRendering:
-    result = cast[NSView](window.WindowCocoaSoftwareRendering.softwareView)
-  elif window of WindowCocoaOpengl:
-    result = cast[NSView](window.WindowCocoaOpengl.openglView)
-  elif window of WindowCocoaMetal:
-    result = window.WindowCocoaMetal.metalView
+  window.ownedRenderingView
 
 proc ensureBackdropContentView(window: WindowCocoa): bool =
   if window.backdropContentView != nil:
@@ -455,20 +465,9 @@ proc findWindow(windows: seq[WindowCocoa], window: Id): WindowCocoa =
     if contentView != nil and cast[ID](contentView) == window:
       return w
 
-    if w of WindowCocoaSoftwareRendering:
-      let softwareView = w.WindowCocoaSoftwareRendering.softwareView
-      if softwareView != nil and cast[ID](softwareView) == window:
-        return w
-
-    if w of WindowCocoaOpengl:
-      let openglView = w.WindowCocoaOpengl.openglView
-      if openglView != nil and cast[ID](openglView) == window:
-        return w
-
-    if w of WindowCocoaMetal:
-      let metalView = w.WindowCocoaMetal.metalView
-      if metalView != nil and cast[ID](metalView) == window:
-        return w
+    let renderingView = w.renderingView()
+    if renderingView != nil and cast[ID](renderingView) == window:
+      return w
 
 
 proc keycodeToKey(code: uint16): Key =
@@ -979,9 +978,8 @@ proc initWindowCocoaSoftwareRendering*(
   fullscreen, frameless, transparent: bool,
 ) =
   initWindowCocoa(window, size, screen, fullscreen, frameless, transparent)
-  window.softwareView = cast[NSImageView](
+  window.ownedRenderingView =
     cast[NSView](softwareViewClass.alloc()).initWithFrame(window.handle.contentView.frame)
-  )
   window.softwareView.setImageScaling(NSImageScaleAxesIndependently)
 
   window.handle.setDelegate(cast[NSObject](window.handle))
@@ -1024,10 +1022,13 @@ proc initWindowCocoaOpengl*(
       pixelFormatAttribs[0].unsafeAddr
     )
 
-  window.openglView = cast[NSOpenGLView](openglViewClass.alloc()).initWithFrame(
+  let view = cast[NSOpenGLView](openglViewClass.alloc()).initWithFrame(
     window.handle.contentView.frame,
     pixelFormat
   )
+  if pixelFormat != nil:
+    pixelFormat.release()
+  window.ownedRenderingView = cast[NSView](view)
   window.openglView.setWantsBestResolutionOpenGLSurface(true)
   window.openglPresentEnabled = true
 
@@ -1059,7 +1060,7 @@ proc initWindowCocoaMetal*(
   fullscreen, frameless, transparent: bool,
 ) =
   initWindowCocoa(window, size, screen, fullscreen, frameless, transparent)
-  window.metalView = cast[NSView](metalViewClass.alloc()).initWithFrame(
+  window.ownedRenderingView = cast[NSView](metalViewClass.alloc()).initWithFrame(
     window.handle.contentView.frame
   )
   window.metalView.setWantsLayer(true)
@@ -1136,6 +1137,12 @@ method `canBecomeMainWindow=`*(window: WindowCocoa, v: bool) =
 method close*(window: WindowCocoa) =
   if window.m_closed:
     return
+  # Event handlers can still be releasing an in-flight renderer from this view.
+  let view = window.ownedRenderingView
+  window.ownedRenderingView = nil
+  defer:
+    if view != nil:
+      view.release()
   `=destroy` window[]
   window.eventsHandler.pushEvent onClose, CloseEvent(window: window)
 
